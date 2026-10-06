@@ -50,7 +50,7 @@ if (PROBE) {
   for (const e of plan) {
     const g = gruppen.find(x => x.id === e.gruppe);
     const name = g.personen.find(p => p.id === e.person)?.name;
-    console.log(`  ${e.gruppe} · ${name} · ${e.art} · ${e.abos.length} Gerät(e)\n    ${e.titel}\n    ${e.text}`);
+    console.log(`  ${e.gruppe} · ${name} · ${e.arten.join('+')} · ${e.abos.length} Gerät(e)\n    ${e.titel}\n    ${e.text}`);
   }
   process.exit(0);
 }
@@ -84,7 +84,7 @@ if (TEST) {
       if (r === 'weg') abgelaufen.push(abo.endpoint);
     }
     // Nur merken, wenn es angekommen ist; sonst wird es beim nächsten Lauf nochmal versucht
-    if (angekommen) gesendet.push({ gruppe: e.gruppe, schluessel: e.schluessel, person: e.person, art: e.art });
+    if (angekommen) for (const art of e.arten) gesendet.push({ gruppe: e.gruppe, schluessel: e.schluessel, person: e.person, art });
   }
 }
 await rpc('mb_versand_merken', { p_geheim: GEHEIM, p_gesendet: gesendet, p_abgelaufen: abgelaufen });

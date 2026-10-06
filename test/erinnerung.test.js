@@ -14,7 +14,8 @@ const basis = () => ({
     { schluessel: T, person: 'id-C', dabei: false, posten: null, seit: null },
   ],
   abos: ['A', 'B', 'C', 'D'].map(n => ({ endpoint: 'https://push.example/' + n, person: 'id-' + n, p256dh: 'x', auth: 'y' })),
-  gesendet: [],
+  // Die Vortags-Erinnerung (10 Uhr) ist schon raus, damit die Prüfungen ab 18 Uhr nur die anderen Arten sehen
+  gesendet: ['A', 'B', 'C', 'D'].map(n => ({ schluessel: T, person: 'id-' + n, art: 'vortag' })),
 });
 const kurz = plan => plan.map(e => e.person.slice(3) + ':' + e.art).sort().join(' ');
 
@@ -26,12 +27,12 @@ pruef(d.titel === 'Bist du morgen dabei?' && d.url === 'https://finnmarinov-lgtm
 pruef(p.find(e => e.art === 'aussuchen').text.includes('Noch frei:'), 'freie Posten werden genannt', p.find(e => e.art === 'aussuchen').text);
 
 const g2 = basis();
-g2.gesendet = [{ schluessel: T, person: 'id-B', art: 'aussuchen' }];
+g2.gesendet.push({ schluessel: T, person: 'id-B', art: 'aussuchen' });
 pruef(kurz(planen(g2, new Date('2026-10-06T21:00'))) === 'D:abstimmen', 'nichts doppelt verschicken');
 
 const g3 = basis();
 g3.antworten.push({ schluessel: T, person: 'id-D', dabei: true, posten: null, seit: null });
-g3.gesendet = [{ schluessel: T, person: 'id-D', art: 'abstimmen' }];
+g3.gesendet.push({ schluessel: T, person: 'id-D', art: 'abstimmen' });
 pruef(kurz(planen(g3, new Date('2026-10-06T21:00'))) === 'B:aussuchen D:aussuchen', 'wer nach der Erinnerung zusagt, wird ans Aussuchen erinnert');
 
 pruef(planen(basis(), new Date('2026-10-07T07:30')).length === 0, 'am Termintag keine Erinnerung mehr');
@@ -52,6 +53,37 @@ pruef(kurz(planen(g6, new Date('2026-10-13T18:05'))) === 'B:aussuchen D:abstimme
 
 const g7 = { ...basis(), id: 'probe' };
 pruef(planen(g7, new Date('2026-10-06T18:05'))[0].url.endsWith('?g=probe'), 'andere Liste bekommt ?g= in der Adresse');
+
+// ---------- Vortag: fest um 10 Uhr ----------
+const frisch = () => ({ ...basis(), gesendet: [] });
+pruef(planen(frisch(), new Date('2026-10-06T09:59')).length === 0, 'Dienstag 9:59: noch nichts');
+let v = planen(frisch(), new Date('2026-10-06T10:07'));
+pruef(kurz(v) === 'A:vortag B:vortag D:vortag', 'Dienstag 10:07: alle außer Absagen bekommen "Morgen ist MMM"', kurz(v));
+const text = n => v.find(e => e.person === 'id-' + n);
+pruef(text('A').titel === 'Morgen ist MMM!' && text('A').text === 'Vergiss nicht, du bringst mit: 600 g Mett + 1 Sack Zwiebeln.', 'mit Posten: was man mitbringt', text('A').text);
+pruef(text('B').text.startsWith('Vergiss nicht, dich in die Liste einzutragen.') && text('B').text.includes('Noch frei:'), 'dabei ohne Posten: eintragen + frei', text('B').text);
+pruef(text('D').text === 'Vergiss nicht, dich in die Liste einzutragen.', 'noch nicht abgestimmt: eintragen', text('D').text);
+pruef(v.every(e => e.arten.length === 1), 'um 10 Uhr nur die Vortags-Erinnerung');
+
+const g8 = frisch();
+g8.einstellungen = { tage: 0, uhr: 18 }; // Liste noch nicht da: man weiß nicht, was jemand mitbringt
+v = planen(g8, new Date('2026-10-06T10:07'));
+pruef(v.find(e => e.person === 'id-A').text === 'Vergiss nicht, dass morgen MMM ist.', 'Liste noch nicht da: nur "morgen ist MMM"', v.find(e => e.person === 'id-A').text);
+
+const g9 = frisch();
+g9.gesendet = ['A', 'B', 'D'].map(n => ({ schluessel: T, person: 'id-' + n, art: 'vortag' }));
+pruef(planen(g9, new Date('2026-10-06T14:00')).length === 0, 'Vortag nicht doppelt');
+pruef(kurz(planen(g9, new Date('2026-10-06T18:05'))) === 'B:aussuchen D:abstimmen', 'um 18 Uhr trotzdem die normale Erinnerung');
+
+// Erst nach 18 Uhr gelaufen (z. B. GitHub verspätet): eine Nachricht pro Person, beide Arten erledigt
+v = planen(frisch(), new Date('2026-10-06T19:00'));
+pruef(kurz(v) === 'A:vortag B:vortag D:vortag', 'verspätet: nur eine Nachricht pro Person', kurz(v));
+pruef(v.find(e => e.person === 'id-B').arten.join() === 'vortag,aussuchen' && v.find(e => e.person === 'id-D').arten.join() === 'vortag,abstimmen', 'verspätet: beide Arten gelten als erledigt');
+
+pruef(planen(frisch(), new Date('2026-10-07T07:30')).length === 0, 'Vortag: am Termintag selbst nichts mehr');
+pruef(planen({ ...frisch(), einstellungen: { erinnerung: false } }, new Date('2026-10-06T10:07')).length === 0, 'Vortag: ausgeschaltet heißt ganz aus');
+const g10 = frisch(); g10.einstellungen = { erinnerungTage: 2, erinnerungUhr: 18 };
+pruef(kurz(planen(g10, new Date('2026-10-05T18:05'))) === 'B:aussuchen D:abstimmen', 'frühere Erinnerung (2 Tage vorher) bleibt wie sie ist');
 
 console.log(fehler ? `\n${fehler} Fehler` : '\nAlles ok');
 process.exit(fehler ? 1 : 0);

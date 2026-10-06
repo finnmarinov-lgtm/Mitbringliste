@@ -10,5 +10,6 @@ export const VORLAGE = [
   { id: 'gewuerze', name: 'Gewürze', einheit: 'Stück', proPerson: 0, fest: 1, schritt: 1, preis: 2.00, preisMenge: 1, notiz: '', guenstig: true },
 ];
 
-// Liste kommt 2 Tage vorher um 18 Uhr, Erinnerung 1 Tag vorher um 18 Uhr
-export const EINSTELLUNGEN = { tage: 2, uhr: 18, erinnerung: true, erinnerungTage: 1, erinnerungUhr: 18 };
+// Liste kommt 2 Tage vorher um 18 Uhr, Erinnerung 1 Tag vorher um 18 Uhr,
+// dazu fest am Tag vorher um 10 Uhr "Morgen ist MMM" (vortagUhr, nicht in der App einstellbar)
+export const EINSTELLUNGEN = { tage: 2, uhr: 18, erinnerung: true, erinnerungTage: 1, erinnerungUhr: 18, vortagUhr: 10 };

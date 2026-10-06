@@ -213,6 +213,7 @@ textarea.feld { resize: vertical; }
 .erinnerung .knopf, .erinnerung .link { flex: none; }
 .erinnerung.an { background: var(--gut-hell); }
 .erinnerung.an .ic { color: var(--gut); }
+.erinnerung-knopf { margin-top: 14px; }
 .glocke { display: inline-flex; color: var(--gut); }
 .glocke .ic { width: 18px; height: 18px; }
 

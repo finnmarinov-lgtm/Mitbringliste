@@ -1,6 +1,6 @@
 // Mitbringliste: Oberfläche. Daten über api.js, Aufteilung aus aufteilen.js, Termine aus termine.js.
 import { aufteilen, zuordnen, bedarf, euro, teilText } from './aufteilen.js';
-import { termine, phase, freigabeZeit, erinnerungZeit, kurzDatum, WOCHENTAGE, MONATE, ausIso, iso, ferienLaden } from './termine.js';
+import { termine, phase, freigabeZeit, kurzDatum, WOCHENTAGE, MONATE, ausIso, iso, ferienLaden } from './termine.js';
 import { pushMoeglich, aboHolen, abonnieren } from './push.js';
 import { istGuenstig, guenstigGesperrt } from './regeln.js';
 import { macheApi, fehlerText, DEMO_CODES } from './api.js';
@@ -285,27 +285,24 @@ function ichKarte(L) {
     html += `<div class="frage">${meine?.dabei ? (warst ? 'Du warst dabei.' : 'Du bist dabei.') : meine ? (warst ? 'Du warst nicht dabei.' : 'Du bist nicht dabei.') : 'Du hast nicht abgestimmt.'}</div>`;
   }
   if (ph !== 'anmeldung' && meine?.dabei) html += aufgabeBlock(L);
-  if (offen && meine?.dabei !== false) html += erinnerungZeile(L);
+  if (offen && meine?.dabei !== false) html += erinnerungZeile();
   return html + '</section>';
 }
 
-// Erinnerung per Benachrichtigung ein- und ausschalten
-function erinnerungZeile(L) {
+// Benachrichtigungen ein- und ausschalten (ein Schalter für alle Erinnerungen)
+function erinnerungZeile() {
   const e = einst();
   if (e.erinnerung === false || S.push === 'nein' || S.push === 'unbekannt') return '';
-  const z = erinnerungZeit(L.t, e);
-  const wann = jetzt() < z ? `am ${WOCHENTAGE[z.getDay()]} um ${uhr(z)}` : 'gleich';
   switch (S.push) {
     case 'an':
-      return `<div class="erinnerung an">${ICON.glocke}<span>Erinnerung ist an. Falls dann noch was fehlt, meldet sich die App ${wann}.</span>
+      return `<div class="erinnerung an">${ICON.glocke}<span>Benachrichtigungen sind an.</span>
         <button class="link" data-a="push-aus">Ausschalten</button></div>`;
     case 'aus':
-      return `<div class="erinnerung">${ICON.glocke}<span>Soll dich die App ${wann} erinnern, falls du bis dahin noch nicht abgestimmt oder nichts ausgesucht hast?</span>
-        <button class="knopf klein zweit" data-a="push-an">Ja, erinnern</button></div>`;
+      return `<button class="knopf zweit breit erinnerung-knopf" data-a="push-an">${ICON.glocke}Benachrichtigungen aktivieren</button>`;
     case 'blockiert':
-      return `<div class="erinnerung leise">${ICON.glocke}<span>Benachrichtigungen sind für diese Seite blockiert. Wenn du erinnert werden willst, erlaube sie in den Einstellungen deines Browsers.</span></div>`;
+      return `<div class="erinnerung leise">${ICON.glocke}<span>Benachrichtigungen sind für diese Seite blockiert. Erlaube sie in den Einstellungen deines Browsers.</span></div>`;
     case 'ios':
-      return `<div class="erinnerung leise">${ICON.glocke}<span>Auf dem iPhone kann die App dich nur erinnern, wenn sie auf dem Home-Bildschirm liegt (Anleitung unten).</span></div>`;
+      return `<div class="erinnerung leise">${ICON.glocke}<span>Auf dem iPhone gehen Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt (Anleitung unten).</span></div>`;
     default:
       return '';
   }
@@ -696,14 +693,14 @@ function tabLeute() {
     <ul class="leute-liste">${leute.map(p => `<li>
       <div class="leute-zeile">
         <input class="feld" data-person="${p.id}" value="${esc(p.name)}" maxlength="40" aria-label="Name ändern">
-        ${p.abo ? `<span class="glocke" title="Hat Erinnerungen eingeschaltet" aria-label="Erinnerungen an">${ICON.glocke}</span>` : ''}
+        ${p.abo ? `<span class="glocke" title="Hat Benachrichtigungen aktiviert" aria-label="Benachrichtigungen an">${ICON.glocke}</span>` : ''}
         ${p.mod ? '<span class="pille mod">Moderator</span>' : ''}
         <button class="knopf-icon klein" data-a="person-weg" data-id="${p.id}" aria-label="${esc(p.name)} entfernen">${ICON.muell}</button>
       </div>
       ${admin ? modZeile(p) : ''}
     </li>`).join('')}</ul>
     ${leute.length ? `<p class="leise klein">Namen ändern: einfach reinschreiben, gespeichert wird beim Verlassen des Feldes.
-      <span class="inline-ic">${ICON.glocke}</span> = hat Erinnerungen eingeschaltet (${leute.filter(p => p.abo).length} von ${leute.length}).</p>` : ''}
+      <span class="inline-ic">${ICON.glocke}</span> = hat Benachrichtigungen aktiviert (${leute.filter(p => p.abo).length} von ${leute.length}).</p>` : ''}
   </section>`;
 }
 
@@ -723,7 +720,7 @@ function tabMehr() {
         <div class="zeile"><input id="e-tage" class="feld mini" type="number" min="0" max="14" value="${e.tage}" aria-label="Tage vorher"> Tage vorher um
         <input id="e-uhr" class="feld mini" type="number" min="0" max="23" value="${e.uhr}" aria-label="Uhrzeit"> Uhr</div></div>
       <label class="haken"><input id="e-erinnerung" type="checkbox"${e.erinnerung !== false ? ' checked' : ''}> Erinnerungen verschicken
-        <span class="leise klein">(an alle, die sie eingeschaltet und noch nicht abgestimmt oder nichts ausgesucht haben)</span></label>
+        <span class="leise klein">(an alle mit Benachrichtigungen: fest am Tag vorher um 10 Uhr „Morgen ist MMM“ mit dem, was man mitbringt, und zur Zeit unten, falls noch die Stimme oder der Posten fehlt)</span></label>
       <div class="feld-label">Die Erinnerung kommt
         <div class="zeile"><input id="e-etage" class="feld mini" type="number" min="0" max="14" value="${e.erinnerungTage}" aria-label="Tage vorher"> Tage vorher um
         <input id="e-euhr" class="feld mini" type="number" min="0" max="23" value="${e.erinnerungUhr}" aria-label="Uhrzeit der Erinnerung"> Uhr</div></div>
@@ -811,12 +808,12 @@ const AKTIONEN = {
       await api.abo(S.code, S.ich, abo.toJSON());
       speicher.set(K.abo, S.ich);
       S.push = 'an';
-      toast('Erinnerung ist an', 'gut');
+      toast('Benachrichtigungen sind an', 'gut');
     } catch (e) {
       if (e.code === 'blockiert') { S.push = 'blockiert'; toast('Benachrichtigungen wurden nicht erlaubt.'); }
       else if (e.code === 'abgebrochen') toast('Ohne Erlaubnis geht es leider nicht.');
       else if (e.code === 'kein_sw') toast('Das klappt gerade nicht. Lade die Seite neu und versuch es nochmal.', 'schlecht');
-      else if (e instanceof DOMException) toast('Dieser Browser kann leider keine Erinnerungen empfangen. Probier es in Chrome oder als App.', 'schlecht');
+      else if (e instanceof DOMException) toast('Dieser Browser kann leider keine Benachrichtigungen empfangen. Probier es in Chrome oder als App.', 'schlecht');
       else toast(fehlerText(e), 'schlecht');
     } finally {
       S.busy = false;
@@ -832,7 +829,7 @@ const AKTIONEN = {
       }
       speicher.weg(K.abo);
       S.push = 'aus';
-      toast('Erinnerung ist aus');
+      toast('Benachrichtigungen sind aus');
     } catch (e) {
       toast(fehlerText(e), 'schlecht');
     }
