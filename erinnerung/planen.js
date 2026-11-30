@@ -1,12 +1,13 @@
 // Wer bekommt jetzt eine Erinnerung? Reine Logik, genutzt von senden.js (und in den Tests).
 // Erinnert wird einmal pro Termin und Art:
+//   'woche'     fest eine Woche vorher um 10 Uhr: "In einer Woche ist MMM", melde dich an
 //   'vortag'    fest am Tag vorher um 10 Uhr an alle mit Benachrichtigungen, die nicht abgesagt haben:
 //               "Morgen ist MMM" und was man mitbringt (oder dass man sich noch eintragen soll)
 //   'abstimmen' noch keine Antwort (zur einstellbaren Erinnerungszeit)
 //   'aussuchen' dabei, aber noch kein Posten, sobald die Liste da ist (ebenso)
 // Sind für eine Person mehrere Arten gleichzeitig fällig, geht nur eine Nachricht raus
-// (die vom Vortag sagt schon alles) und alle Arten gelten als erledigt.
-import { termine, phase, erinnerungZeit, iso, ausIso, WOCHENTAGE } from '../js/termine.js';
+// (die erste in der Reihenfolge oben sagt schon alles) und alle Arten gelten als erledigt.
+import { termine, phase, erinnerungZeit, freigabeZeit, iso, ausIso, WOCHENTAGE } from '../js/termine.js';
 import { aufteilen, zuordnen } from '../js/aufteilen.js';
 import { EINSTELLUNGEN } from '../js/vorlage.js';
 
@@ -27,17 +28,34 @@ export function vortagZeit(t, einst) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, uhr, 0, 0);
 }
 
+// Feste Erinnerung eine Woche vorher (Standard 10 Uhr)
+export function wocheZeit(t, einst) {
+  const d = ausIso(t.datum);
+  const uhr = Number.isFinite(Number(einst?.wocheUhr)) ? Number(einst.wocheUhr) : 10;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7, uhr, 0, 0);
+}
+
+const einstVon = g => ({ ...EINSTELLUNGEN, ...(g.einstellungen || {}) });
+const kommende = (g, jetzt) => termine(jetzt, g.termine, 0, 2).filter(x => !x.abgesagt && x.datum >= iso(jetzt));
+
 // g: eine Liste aus mb_versand_daten, jetzt: Date (Zeitzone Europe/Berlin)
 export function planen(g, jetzt) {
-  const einst = { ...EINSTELLUNGEN, ...(g.einstellungen || {}) };
+  const einst = einstVon(g);
   if (einst.erinnerung === false) return [];
+  return kommende(g, jetzt).flatMap((t, i) => planenTermin(g, t, i === 0, einst, jetzt));
+}
+
+// naechster: ist das der nächste Termin? Nur für den gibt es die Erinnerungen kurz vorher
+function planenTermin(g, t, naechster, einst, jetzt) {
   const heute = iso(jetzt);
-  const t = termine(jetzt, g.termine, 0, 2).find(x => !x.abgesagt && x.datum >= heute);
   // nur bis zum Beginn des Termintags (dann ist die Abstimmung zu)
-  if (!t || heute >= t.datum) return [];
-  const vortagFaellig = jetzt >= vortagZeit(t, einst);
-  const erinnerungFaellig = jetzt >= erinnerungZeit(t, einst);
-  if (!vortagFaellig && !erinnerungFaellig) return [];
+  if (heute >= t.datum) return [];
+  // Die Wochen-Erinnerung stimmt nur an diesem einen Tag. Solange ein Ferientermin ungeklärt ist, kommt sie nicht.
+  const woche = wocheZeit(t, einst);
+  const wocheFaellig = jetzt >= woche && heute === iso(woche) && !t.grund;
+  const vortagFaellig = naechster && jetzt >= vortagZeit(t, einst);
+  const erinnerungFaellig = naechster && jetzt >= erinnerungZeit(t, einst);
+  if (!wocheFaellig && !vortagFaellig && !erinnerungFaellig) return [];
 
   const ph = phase(t, jetzt, einst);
   const ids = new Set(g.personen.map(p => p.id));
@@ -59,6 +77,13 @@ export function planen(g, jetzt) {
     const posten = a?.dabei && ph === 'liste' && zu.vonPerson[person] !== undefined ? auf.posten[zu.vonPerson[person]] : null;
     const nachrichten = [];
 
+    // Eine Woche vorher: an alle, die nicht schon abgesagt haben
+    if (wocheFaellig && a?.dabei !== false && offen(person, 'woche')) {
+      nachrichten.push({
+        art: 'woche', titel: 'In einer Woche ist MMM!',
+        text: a ? 'Du bist schon angemeldet. Bis nächste Woche!' : 'Melde dich jetzt an: Tipp hier und sag, ob du dabei bist.',
+      });
+    }
     // Vortag: an alle, die nicht abgesagt haben
     if (vortagFaellig && a?.dabei !== false && offen(person, 'vortag')) {
       let titel = 'Morgen ist MMM!', text;
@@ -89,4 +114,19 @@ export function planen(g, jetzt) {
     });
   }
   return plan;
+}
+
+// Wann wird als Nächstes etwas fällig? (frühester Zeitpunkt nach jetzt, sonst null)
+export function naechsteFaelligkeit(gruppen, jetzt) {
+  let beste = null;
+  for (const g of gruppen) {
+    const einst = einstVon(g);
+    if (einst.erinnerung === false) continue;
+    kommende(g, jetzt).forEach((t, i) => {
+      const zeiten = t.grund ? [] : [wocheZeit(t, einst)];
+      if (i === 0) zeiten.push(vortagZeit(t, einst), erinnerungZeit(t, einst), freigabeZeit(t, einst));
+      for (const z of zeiten) if (z > jetzt && iso(z) < t.datum && (!beste || z < beste)) beste = z;
+    });
+  }
+  return beste;
 }

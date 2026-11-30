@@ -4,7 +4,11 @@ import { termine, phase, freigabeZeit, kurzDatum, WOCHENTAGE, MONATE, ausIso, is
 import { pushMoeglich, aboHolen, abonnieren } from './push.js';
 import { istGuenstig, guenstigGesperrt } from './regeln.js';
 import { macheApi, fehlerText, DEMO_CODES } from './api.js';
-import { VORLAGE, EINSTELLUNGEN } from './vorlage.js';
+import { VORLAGE, EINSTELLUNGEN, STRAFEN } from './vorlage.js';
+import { anteile, auslosen, zielWinkel, radSvg, prozentText } from './rad.js';
+import { REIHEN, auswahl, teilName, avatarSvg, sauber, standard, zufall, fotoVerkleinern } from './avatar.js';
+import { sachBild, postenBild } from './bilder.js';
+import { kalenderText } from './kalender.js';
 
 // ---------- Grundlagen ----------
 const adresse = new URL(location.href);
@@ -22,6 +26,7 @@ const speicher = {
 const K = {
   code: 'mb_code_' + GRUPPE, mod: 'mb_mod_' + GRUPPE, ich: 'mb_ich_' + GRUPPE,
   gesehen: 'mb_gesehen_' + GRUPPE, install: 'mb_install_weg', abo: 'mb_abo_' + GRUPPE,
+  aboTag: 'mb_abotag_' + GRUPPE, pushAus: 'mb_pushaus_' + GRUPPE, pushFrage: 'mb_pushfrage_' + GRUPPE,
 };
 
 const S = {
@@ -30,9 +35,13 @@ const S = {
   rolle: null,                   // 'admin' | 'mod', sobald in der Moderation angemeldet
   ich: speicher.get(K.ich),
   daten: null, roh: '', termine: [], gewaehlt: null,
-  ansicht: 'laden',              // laden | code | einrichten | fehler | haupt | moderation
+  ansicht: 'laden',              // laden | code | einrichten | fehler | haupt | rad | profil | moderation
   tab: 'termin', fehler: '', busy: false,
   entwurf: null, vorschauN: null, modFormFuer: null, installPrompt: null,
+  extra: null,                   // Rad und Profilbilder; null = in der Datenbank noch nicht eingerichtet
+  fotos: {}, fotoStand: '', extraPause: 0,
+  dreht: false, winkel: 0, verdeckt: null, // Rad: dreht gerade, aktueller Winkel, noch nicht gezeigtes Ergebnis
+  av: null, avTab: 'kopf', radTermin: null,
   push: 'unbekannt',             // an | aus | blockiert | ios | nein | unbekannt
 };
 
@@ -65,6 +74,12 @@ const ICON = {
   punkte: svg('<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>'),
   zahnrad: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>'),
   muell: svg('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
+  tisch: svg('<path d="M2.500 12h19M5.500 12v8M18.500 12v8M7.500 12c0-4 2-6 4.500-6s4.500 2 4.500 6"/>'),
+  rad: svg('<circle cx="12" cy="13" r="8.500"/><path d="M12 13L12 4.500M12 13l7.400 4.200M12 13l-7.400 4.200"/><path d="M10 1.500h4l-2 3z"/>'),
+  ich: svg('<circle cx="12" cy="8" r="4.500"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/>'),
+  wuerfel: svg('<rect x="3.500" y="3.500" width="17" height="17" rx="4"/><path d="M8.500 8.500v.01M15.500 15.500v.01M15.500 8.500v.01M8.500 15.500v.01M12 12v.01"/>'),
+  kamera: svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/>'),
+  kalender: svg('<rect x="3.500" y="5" width="17" height="16" rx="3"/><path d="M3.500 10h17M8 3v4M16 3v4"/>'),
   glocke: svg('<path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/>'),
 };
 const logo = (klasse = '') => `<img src="icon.svg" alt="" class="logo ${klasse}" width="40" height="40">`;
@@ -83,17 +98,19 @@ function toast(text, art = '') {
 // ---------- Daten ----------
 async function neuLaden(erzwingen = false) {
   try {
-    const d = await api.laden(S.code);
-    const roh = JSON.stringify(d);
+    const [d, x] = await Promise.all([api.laden(S.code), extraLaden()]);
+    const roh = JSON.stringify([d, x]);
     if (!erzwingen && roh === S.roh) return;
     S.roh = roh;
     S.daten = d;
+    S.extra = x;
+    fotosLaden();
     if ((d.rolle === 'admin' || d.rolle === 'mod') && !S.mod) S.mod = S.code;
     if (S.ich && !d.personen.some(p => p.id === S.ich)) { S.ich = null; speicher.weg(K.ich); }
     termineBerechnen();
     if (['laden', 'code', 'fehler'].includes(S.ansicht)) S.ansicht = 'haupt';
     render();
-    if (S.push === 'unbekannt') pushStatusLaden().then(() => { if (S.ansicht === 'haupt') render(); });
+    if (S.push === 'unbekannt') pushStatusLaden().then(() => { if (ANSICHTEN_NUTZER.includes(S.ansicht)) render(); });
   } catch (e) {
     if (e.code === 'falscher_code') {
       speicher.weg(K.code);
@@ -115,6 +132,38 @@ async function neuLaden(erzwingen = false) {
   }
 }
 
+const ANSICHTEN_NUTZER = ['haupt', 'rad', 'profil'];
+
+// Rad und Profilbilder. Fehlt der SQL-Block dazu noch, läuft die App ohne beides weiter.
+async function extraLaden() {
+  if (Date.now() < S.extraPause) return S.extra;
+  try {
+    return await api.extra(S.code);
+  } catch (e) {
+    if (e.code === 'kein_sql') { S.extraPause = Date.now() + 300000; return null; }
+    return S.extra;
+  }
+}
+
+// Fotos nur holen, wenn sich eins geändert hat
+async function fotosLaden() {
+  const stand = (S.extra?.bilder || []).filter(b => b.foto).map(b => b.person + b.foto).join('|');
+  if (stand === S.fotoStand) return;
+  S.fotoStand = stand;
+  if (!stand) { S.fotos = {}; return; }
+  try {
+    S.fotos = await api.fotos(S.code);
+    if (ANSICHTEN_NUTZER.includes(S.ansicht)) render();
+  } catch { S.fotoStand = ''; }
+}
+
+const avatarVon = id => sauber(S.extra?.bilder.find(b => b.person === id)?.avatar, standard(id));
+function bild(id, klasse = '') {
+  const foto = S.extra?.bilder.find(b => b.person === id)?.foto && S.fotos[id];
+  return `<span class="av ${klasse}">${foto ? `<img src="${esc(foto)}" alt="">` : avatarSvg(avatarVon(id))}</span>`;
+}
+const drehsSichtbar = () => (S.extra?.drehs || []).map(d => (d.id === S.verdeckt ? { ...d, gedreht: null, text: null } : d));
+
 function termineBerechnen() {
   S.termine = termine(jetzt(), S.daten.termine);
   if (!S.termine.some(t => t.schluessel === S.gewaehlt)) {
@@ -125,9 +174,9 @@ function termineBerechnen() {
 }
 
 // Alles, was man zum gewählten Termin wissen muss
-function lage() {
+function lage(schluessel = S.gewaehlt) {
   const d = S.daten;
-  const t = S.termine.find(x => x.schluessel === S.gewaehlt);
+  const t = S.termine.find(x => x.schluessel === schluessel);
   const ph = phase(t, jetzt(), d.einstellungen);
   const ids = new Set(d.personen.map(p => p.id));
   const antworten = d.antworten.filter(a => a.schluessel === t.schluessel && ids.has(a.person));
@@ -154,14 +203,39 @@ function gesehenSetzen(t, text) {
 
 // ---------- Ansichten ----------
 function render() {
+  if (S.dreht) return; // das Rad dreht sich gerade, danach wird neu gezeichnet
   const app = document.getElementById('app');
   const ansichten = {
     laden: () => '<div class="laden">Lädt …</div>',
     code: ansichtCode, einrichten: ansichtEinrichten, fehler: ansichtFehler,
-    haupt: ansichtHaupt, moderation: ansichtModeration,
+    haupt: ansichtHaupt, rad: ansichtRad, profil: ansichtProfil, moderation: ansichtModeration,
   };
+  if (S.ansicht === 'rad' && !S.extra) S.ansicht = 'haupt';
+  const merken = [...app.querySelectorAll('[data-merken]')].map(el => [el.id, el.type === 'checkbox' ? el.checked : el.value]);
+  const auf = [...app.querySelectorAll('details[open][id]')].map(el => el.id);
+  const aktiv = document.activeElement;
+  const fokus = app.contains(aktiv) && (aktiv.id ? '#' + CSS.escape(aktiv.id)
+    : aktiv.dataset?.a ? ['a', 'id', 'v', 'd', 'key', 'tab'].filter(k => aktiv.dataset[k] !== undefined).map(k => `[data-${k}="${CSS.escape(aktiv.dataset[k])}"]`).join('') : '');
   app.innerHTML = (ansichten[S.ansicht] || ansichtHaupt)();
+  for (const [id, wert] of merken) {
+    const el = document.getElementById(id);
+    if (el) { if (el.type === 'checkbox') el.checked = wert; else el.value = wert; }
+  }
+  for (const id of auf) { const el = document.getElementById(id); if (el) el.open = true; }
+  if (fokus) app.querySelector(fokus)?.focus({ preventScroll: true });
   document.body.classList.toggle('busy', S.busy);
+  document.body.classList.toggle('mit-leiste', ANSICHTEN_NUTZER.includes(S.ansicht));
+}
+
+// Leiste unten: Tisch, Rad, Ich
+function leiste() {
+  const dran = drehsSichtbar().some(d => !d.gedreht && d.person === S.ich);
+  const knopf = (ansicht, icon, text, marke = '') => `<button class="leiste-knopf${S.ansicht === ansicht ? ' an' : ''}" data-a="gehe" data-v="${ansicht}"${S.ansicht === ansicht ? ' aria-current="page"' : ''}>${icon}<span>${text}</span>${marke}</button>`;
+  return `<nav class="leiste" aria-label="Bereiche">
+    ${knopf('haupt', ICON.tisch, 'Tisch')}
+    ${S.extra ? knopf('rad', ICON.rad, 'Rad', dran ? '<i class="marke" aria-label="Du bist dran"></i>' : '') : ''}
+    ${knopf('profil', S.ich ? bild(S.ich, 'av-leiste') : ICON.ich, 'Ich')}
+  </nav>`;
 }
 
 function ansichtCode() {
@@ -215,13 +289,62 @@ function kopfHaupt() {
 
 function ansichtHaupt() {
   const L = lage();
-  let html = kopfHaupt() + terminKarte(L);
+  let html = kopfHaupt() + dranKarte() + terminKarte(L);
   if (L.ph !== 'abgesagt') {
     html += S.ich ? ichKarte(L) : namenKarte();
     html += L.ph === 'anmeldung' ? vorschauKarte(L) : listeKarte(L);
     html += werKarte(L);
   }
-  return html + installKarte() + fuss();
+  return html + installKarte() + fuss() + leiste();
+}
+
+// Hinweis, wenn man ans Rad muss oder noch eine Strafe offen hat
+function dranKarte() {
+  if (!S.extra || !S.ich) return '';
+  const meine = drehsSichtbar().filter(d => d.person === S.ich && !d.erledigt);
+  const dran = meine.find(d => !d.gedreht);
+  if (dran) {
+    return `<button class="dran" data-a="gehe" data-v="rad">${ICON.rad}<span><b>Du musst ans Rad!</b> ${esc(dran.grund || 'Du hast etwas vergessen.')}</span>${ICON.rechts}</button>`;
+  }
+  if (meine.length) {
+    return `<button class="dran leise-dran" data-a="gehe" data-v="rad"><span class="dran-emoji">${esc(meine[0].bild || '❗')}</span><span><b>Deine Strafe:</b> ${esc(meine[0].text)}</span>${ICON.rechts}</button>`;
+  }
+  return '';
+}
+
+// Der Frühstückstisch von oben: Wer zugesagt hat, sitzt am Tisch
+function tisch(L) {
+  const { t, ph, zu, auf, meine } = L;
+  const leute = L.dabei.map(a => a.person).sort((a, b) => Number(b === S.ich) - Number(a === S.ich)
+    || personName(a).localeCompare(personName(b), 'de'));
+  const plaetze = leute.map(id => ({ id }));
+  if (L.offen && S.ich && meine?.dabei !== true) plaetze.unshift({ mein: true });
+  while (plaetze.length < 6) plaetze.push({});
+  const n = plaetze.length;
+  const groesse = n <= 8 ? 54 : n <= 12 ? 46 : n <= 16 ? 40 : n <= 22 ? 34 : 28;
+  let html = '';
+  plaetze.forEach((p, i) => {
+    const w = Math.PI / 2 + (i / n) * 2 * Math.PI; // man selbst sitzt unten
+    const ort = (rx, ry) => `left:${(50 + rx * Math.cos(w)).toFixed(2)}%;top:${(50 + ry * Math.sin(w)).toFixed(2)}%`;
+    if (p.mein) {
+      html += `<button class="sitz mein-platz" style="${ort(43, 42)}" data-a="dabei" data-v="1" aria-label="Hinsetzen: Bin dabei">Dein<br>Platz</button>`;
+    } else if (!p.id) {
+      html += `<span class="sitz leer" style="${ort(43, 42)}"></span>`;
+    } else {
+      const idx = zu.vonPerson[p.id];
+      const posten = ph !== 'anmeldung' && idx !== undefined ? auf.posten[idx] : null;
+      html += `<button class="sitz${p.id === S.ich ? ' du' : ''}" style="${ort(43, 42)}" data-a="sitz" data-id="${p.id}" aria-label="${esc(personName(p.id))}">${bild(p.id)}</button>`;
+      if (posten) html += `<span class="auf-tisch" style="${ort(n > 12 ? 31 : 28, n > 12 ? 29.5 : 26)}">${sachBild(posten.teile[0].name, posten.teile[0].id)}</span>`;
+    }
+  });
+  const tage = Math.round((ausIso(t.datum) - ausIso(iso(jetzt()))) / 864e5);
+  const gross = tage > 1 ? `${tage} Tage` : tage === 1 ? 'Morgen' : tage === 0 ? 'Heute' : 'Vorbei';
+  return `<div class="tisch" style="--sitz:${groesse}px">
+    <div class="platte"></div>
+    <div class="tisch-mitte"><img src="icon.svg" alt="" width="40" height="40"><b>${gross}</b>
+      <span>${leute.length ? `${leute.length} am Tisch` : 'Noch ist alles frei'}</span></div>
+    ${html}
+  </div>`;
 }
 
 function terminNav(L, oben, unten) {
@@ -252,6 +375,7 @@ function terminKarte(L) {
   return `<section class="karte termin">
     ${terminNav(L, WOCHENTAGE[d.getDay()], `${d.getDate()}. ${MONATE[d.getMonth()]}`)}
     <div class="status status-${L.ph}">${statusText(L)}</div>
+    ${L.ph === 'abgesagt' ? '' : tisch(L)}
     ${t.festgelegt && t.datum !== t.regulaer ? `<p class="hinweis">Verlegt, eigentlich ${kurzDatum(t.regulaer)}</p>` : ''}
     ${t.grund ? `<p class="hinweis warn">${ICON.warn}<span>Achtung, ${esc(t.grund)}. Die Moderation entscheidet noch, ob der Termin verlegt wird.</span></p>` : ''}
     ${t.notiz ? `<p class="notiz">${esc(t.notiz)}</p>` : ''}
@@ -264,7 +388,7 @@ function namenKarte() {
     <h2>Wer bist du?</h2>
     ${leute.length
       ? `<p class="leise">Tipp auf deinen Namen. Dein Handy merkt sich das.</p>
-         <div class="namen">${leute.map(p => `<button class="name" data-a="ich" data-id="${p.id}">${esc(p.name)}</button>`).join('')}</div>`
+         <div class="namen">${leute.map(p => `<button class="name" data-a="ich" data-id="${p.id}">${bild(p.id)}${esc(p.name)}</button>`).join('')}</div>`
       : '<p class="leise">Es sind noch keine Namen eingetragen. Das macht die Moderation über das Zahnrad oben rechts.</p>'}
   </section>`;
 }
@@ -273,7 +397,7 @@ function ichKarte(L) {
   const { t, ph, meine, offen } = L;
   const d = ausIso(t.datum);
   let html = `<section class="karte ich">
-    <div class="ich-kopf"><span>Hallo, <b>${esc(personName(S.ich))}</b>!</span><button class="link" data-a="ich-weg">Nicht du?</button></div>`;
+    <div class="ich-kopf"><button class="ich-bild" data-a="gehe" data-v="profil" aria-label="Profilbild ändern">${bild(S.ich)}</button><span>Hallo, <b>${esc(personName(S.ich))}</b>!</span><button class="link" data-a="ich-weg">Nicht du?</button></div>`;
   if (offen) {
     html += `<div class="frage">Bist du am ${WOCHENTAGE[d.getDay()]}, ${tagMonat(d)} dabei?</div>
       <div class="wahl">
@@ -285,27 +409,38 @@ function ichKarte(L) {
     html += `<div class="frage">${meine?.dabei ? (warst ? 'Du warst dabei.' : 'Du bist dabei.') : meine ? (warst ? 'Du warst nicht dabei.' : 'Du bist nicht dabei.') : 'Du hast nicht abgestimmt.'}</div>`;
   }
   if (ph !== 'anmeldung' && meine?.dabei) html += aufgabeBlock(L);
-  if (offen && meine?.dabei !== false) html += erinnerungZeile();
+  if (offen && S.push !== 'an') html += erinnerungZeile();
   return html + '</section>';
 }
 
-// Benachrichtigungen ein- und ausschalten (ein Schalter für alle Erinnerungen)
+// Benachrichtigungen: bei allen an. Der Browser verlangt auf jedem Gerät einmal ein „Erlauben“.
 function erinnerungZeile() {
   const e = einst();
-  if (e.erinnerung === false || S.push === 'nein' || S.push === 'unbekannt') return '';
+  if (e.erinnerung === false || S.push === 'unbekannt') return '';
+  const kalender = `<button class="knopf klein zweit" data-a="kalender">${ICON.kalender}Erinnerungen in den Kalender</button>`;
   switch (S.push) {
     case 'an':
       return `<div class="erinnerung an">${ICON.glocke}<span>Benachrichtigungen sind an.</span>
         <button class="link" data-a="push-aus">Ausschalten</button></div>`;
     case 'aus':
-      return `<button class="knopf zweit breit erinnerung-knopf" data-a="push-an">${ICON.glocke}Benachrichtigungen aktivieren</button>`;
+      return `<button class="knopf zweit breit erinnerung-knopf" data-a="push-an">${ICON.glocke}Benachrichtigungen erlauben</button>`;
     case 'blockiert':
-      return `<div class="erinnerung leise">${ICON.glocke}<span>Benachrichtigungen sind für diese Seite blockiert. Erlaube sie in den Einstellungen deines Browsers.</span></div>`;
+      return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Dein Browser blockiert Benachrichtigungen für diese Seite. Tipp oben neben der Adresse auf das Schloss oder die Regler und erlaube sie.</span>${kalender}</div>`;
     case 'ios':
-      return `<div class="erinnerung leise">${ICON.glocke}<span>Auf dem iPhone gehen Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt (Anleitung unten).</span></div>`;
+      return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Auf dem iPhone gehen Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt (Anleitung unten). Ohne Installieren erinnert dich dein Kalender.</span>${kalender}</div>`;
     default:
-      return '';
+      return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Dieser Browser kann keine Benachrichtigungen. Öffne den Link in Chrome, Firefox oder Edge, oder nimm den Kalender.</span>${kalender}</div>`;
   }
+}
+
+// Dieses Gerät anmelden. Wirft einen Fehler, wenn es nicht geht.
+async function pushAnmelden() {
+  const abo = await abonnieren();
+  await api.abo(S.code, S.ich, abo.toJSON());
+  speicher.set(K.abo, S.ich);
+  speicher.set(K.aboTag, iso(jetzt()));
+  speicher.weg(K.pushAus);
+  S.push = 'an';
 }
 
 async function pushStatusLaden() {
@@ -314,10 +449,50 @@ async function pushStatusLaden() {
   let abo = null;
   try { abo = await aboHolen(); } catch { /* egal */ }
   S.push = abo ? 'an' : 'aus';
-  // Gehört das Abo noch zu einem anderen Namen (z. B. nach "Nicht du?"), neu zuordnen
-  if (abo && S.ich && S.code && speicher.get(K.abo) !== S.ich) {
-    try { await api.abo(S.code, S.ich, abo.toJSON()); speicher.set(K.abo, S.ich); } catch { /* beim nächsten Mal */ }
+  if (!S.ich || !S.code) return;
+  // Einmal am Tag neu melden (und wenn das Abo noch zu einem anderen Namen gehört)
+  const heute = iso(jetzt());
+  if (abo && (speicher.get(K.abo) !== S.ich || speicher.get(K.aboTag) !== heute)) {
+    try {
+      await api.abo(S.code, S.ich, abo.toJSON());
+      speicher.set(K.abo, S.ich);
+      speicher.set(K.aboTag, heute);
+    } catch { /* beim nächsten Mal */ }
   }
+  // Standardmäßig an: schon erlaubt = still anmelden, noch nicht gefragt = einmal am Tag fragen
+  if (abo || speicher.get(K.pushAus) || einst().erinnerung === false) return;
+  if (Notification.permission === 'granted') {
+    try { await pushAnmelden(); } catch { /* der Knopf bleibt da */ }
+  } else if (speicher.get(K.pushFrage) !== heute) {
+    speicher.set(K.pushFrage, heute);
+    blattZeigen(`<div class="blatt-bild">${ICON.glocke}</div>
+      <h2>Benachrichtigungen sind jetzt für alle an</h2>
+      <p>Du bekommst eine Nachricht eine Woche vor dem MMM, am Tag davor und wenn bei dir noch etwas fehlt. Dein Handy fragt gleich einmal nach: Tipp auf „Zulassen“.</p>
+      <button class="knopf breit" data-a="push-an">Einschalten</button>
+      <button class="link leise" data-a="blatt-zu">Später</button>`);
+  }
+}
+
+// ---------- Blatt von unten (Fragen, Ergebnis vom Rad) ----------
+function blattZeigen(inhalt) {
+  blattWeg();
+  const el = document.createElement('div');
+  el.id = 'blatt';
+  el.innerHTML = `<div class="blatt" role="dialog" aria-modal="true">${inhalt}</div>`;
+  el.addEventListener('click', e => { if (e.target === el) blattWeg(); });
+  document.body.append(el);
+  el.querySelector('button')?.focus();
+}
+function blattWeg() { document.getElementById('blatt')?.remove(); }
+
+// Mett und Zwiebeln regnen lassen
+function konfetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = document.createElement('div');
+  el.className = 'konfetti';
+  el.innerHTML = Array.from({ length: 36 }, () => `<i style="left:${(Math.random() * 100).toFixed(1)}%;animation-delay:${(Math.random() * .5).toFixed(2)}s;--dreh:${Math.round(Math.random() * 900 - 450)}deg;--weg:${Math.round(Math.random() * 120 - 60)}px;background:${['#e57068', '#fffaf2', '#b77aa8', '#f7cf55', '#7fae55'][Math.floor(Math.random() * 5)]}"></i>`).join('');
+  document.body.append(el);
+  setTimeout(() => el.remove(), 3200);
 }
 
 function notizen(teile) {
@@ -334,7 +509,7 @@ function aufgabeBlock(L) {
     if (!alt) gesehenSetzen(t, p.text);
     let html = `<div class="aufgabe">
       <div class="aufgabe-titel">${ph === 'vorbei' ? 'Du hattest' : 'Du bringst mit'}</div>
-      <div class="aufgabe-text">${esc(p.text)}</div>
+      <div class="aufgabe-text">${postenBild(p.teile)}<span>${esc(p.text)}</span></div>
       ${notizen(p.teile)}
       <div class="aufgabe-fuss"><span>ca. ${euro(p.kosten)}</span>${ph === 'liste' ? '<button class="link" data-a="abgeben">Wieder abgeben</button>' : ''}</div>
     </div>`;
@@ -362,7 +537,7 @@ function vorschauKarte(L) {
     <h2>Mitbringliste</h2>
     <p>Die Liste zum Aussuchen kommt am <b>${WOCHENTAGE[f.getDay()]}, ${tagMonat(f)} um ${uhr(f)}</b>. Bis dahin einfach oben abstimmen.</p>
     ${n ? `<p class="leise">So viel brauchen wir bei ${n} ${n === 1 ? 'Person' : 'Leuten'} (Stand jetzt):</p>
-      <ul class="bedarf">${auf.bedarf.map(b => `<li>${esc(b.text)}</li>`).join('')}</ul>
+      <ul class="bedarf">${auf.bedarf.map(b => `<li>${sachBild(b.sache.name, b.sache.id)}${esc(b.text)}</li>`).join('')}</ul>
       <p class="leise klein">Zusammen ca. ${euro(auf.gesamt)}, pro Person etwa ${euro(auf.ziel)}</p>`
     : '<p class="leise">Noch hat niemand zugesagt.</p>'}
   </section>`;
@@ -390,7 +565,7 @@ function listeKarte(L) {
       const wer = zu.belegt[p.i];
       return `<li class="${wer === S.ich ? 'meins' : ''}">
         <div class="posten-links"><span class="posten-text">${esc(p.text)}</span><span class="posten-preis">ca. ${euro(p.kosten)}</span></div>
-        <div class="posten-rechts"><span class="wer${wer === S.ich ? ' du' : ''}">${esc(personName(wer))}${wer === S.ich ? ' (du)' : ''}</span></div></li>`;
+        <div class="posten-rechts"><span class="wer${wer === S.ich ? ' du' : ''}">${esc(personName(wer))}${wer === S.ich ? ' (du)' : ''}</span>${bild(wer)}</div></li>`;
     });
     // Freie Posten einer Sorte als eine Zeile; wer "Nehm ich" tippt, bekommt den ersten davon
     if (freie.length) {
@@ -406,7 +581,7 @@ function listeKarte(L) {
     }
     const guenstigTag = istGuenstig(g.key, S.daten.sachen) ? ' <span class="pille klein-pille">günstig</span>' : '';
     html += `<div class="gruppe">
-      <div class="gruppe-kopf"><span class="gruppe-name">${esc(g.name)}${guenstigTag}</span>${g.posten.length > 1 ? `<span class="leise klein">${g.posten.length} Portionen</span>` : ''}</div>
+      <div class="gruppe-kopf">${postenBild(g.teile)}<span class="gruppe-name">${esc(g.name)}${guenstigTag}</span>${g.posten.length > 1 ? `<span class="leise klein">${g.posten.length} Portionen</span>` : ''}</div>
       ${notizen(g.teile)}
       <ul class="posten">${zeilen.join('')}</ul>
     </div>`;
@@ -430,7 +605,7 @@ function werKarte(L) {
   const ohne = ph === 'liste' ? ja.filter(p => zu.vonPerson[p.id] === undefined) : [];
   const chips = (liste, art) => liste.map(p => {
     const nichts = ohne.includes(p);
-    return `<span class="chip ${art}${p.id === S.ich ? ' du' : ''}${nichts ? ' ohne' : ''}">${esc(p.name)}</span>`;
+    return `<span class="chip ${art}${p.id === S.ich ? ' du' : ''}${nichts ? ' ohne' : ''}">${bild(p.id)}${esc(p.name)}</span>`;
   }).join('');
   const zeile = (titel, liste, art) => liste.length
     ? `<div class="wer-zeile"><div class="wer-titel ${art}">${titel} <b>${liste.length}</b></div><div class="chips">${chips(liste, art)}</div></div>` : '';
@@ -470,6 +645,135 @@ function fuss() {
   </footer>`;
 }
 
+// ---------- Bestrafungsrad ----------
+const monatVon = schluessel => { const d = ausIso(schluessel); return `${MONATE[d.getMonth()]} ${d.getFullYear()}`; };
+
+function ansichtRad() {
+  const felder = anteile(S.extra.strafen);
+  const drehs = drehsSichtbar();
+  const offen = drehs.filter(d => !d.gedreht);
+  const mein = offen.find(d => d.person === S.ich);
+  const andere = offen.filter(d => d !== mein);
+  const buch = drehs.filter(d => d.gedreht);
+  let html = `<header class="kopf">${logo()}<div class="kopf-mitte"><h1>Bestrafungsrad</h1><div class="kopf-unter">Wer etwas vergisst, muss drehen</div></div></header>`;
+  html += `<section class="karte rad-karte">
+    <div class="rad-rahmen"><svg class="zeiger" viewBox="0 0 40 46" aria-hidden="true"><path d="M20 44L7 13a14 14 0 1126 0z" fill="#fff8ee" stroke="#6b3f17" stroke-width="2.500" stroke-linejoin="round"/><circle cx="20" cy="14" r="5" fill="#c2410c"/></svg>
+      ${felder.length ? radSvg(felder, esc).replace('class="rad-dreh"', `class="rad-dreh" style="transform:rotate(${S.winkel}deg)"`) : '<div class="rad-leer">Auf dem Rad steht noch nichts. Die Moderation trägt die Strafen ein, du kannst unten welche vorschlagen.</div>'}</div>`;
+  if (felder.length) {
+    html += mein
+      ? `<p class="rad-grund"><b>Du bist dran.</b> ${esc(mein.grund || 'Du hast etwas vergessen.')}</p>
+         <button class="knopf breit gross-knopf" data-a="rad-drehen" data-id="${mein.id}">Rad drehen</button>`
+      : `<button class="knopf zweit breit" data-a="rad-probe">Probe drehen</button><p class="leise klein mitte-text">Zählt nicht, nur zum Ausprobieren.</p>`;
+  }
+  html += '</section>';
+  if (andere.length) {
+    html += `<section class="karte"><h2>Müssen noch drehen</h2><ul class="buch">${andere.map(d => `<li>${bild(d.person)}
+      <div class="buch-text"><b>${esc(personName(d.person))}</b><span class="leise klein">${esc(d.grund)}</span></div>
+      ${S.mod && felder.length ? `<button class="knopf klein zweit" data-a="rad-drehen" data-id="${d.id}">Drehen</button>` : ''}</li>`).join('')}</ul></section>`;
+  }
+  if (felder.length) {
+    html += `<section class="karte"><h2>Das steht auf dem Rad</h2><ul class="felder-liste">${felder.map(f => `<li>
+      <i class="farbe" style="background:${f.farbe}">${esc(f.bild || (f.spass ? '🎭' : '❗'))}</i>
+      <span class="feld-text">${esc(f.text)}${f.spass ? ' <span class="pille klein-pille">Spaß</span>' : ''}</span>
+      <b class="prozent">${prozentText(f.anteil)}</b></li>`).join('')}</ul></section>`;
+  }
+  html += `<details class="karte" id="vorschlag-karte"><summary>Eine Strafe vorschlagen</summary>
+    <form class="spalte abstand" data-form="vorschlag">
+      ${strafeFelder('v')}
+      <button class="knopf">Vorschlagen</button>
+      <p class="leise klein">Die Moderation schaut drüber, danach steht sie auf dem Rad.</p>
+    </form></details>`;
+  if (buch.length) {
+    html += `<section class="karte"><h2>Strafenbuch</h2><ul class="buch">${buch.slice(0, 40).map(d => `<li class="${d.erledigt ? 'fertig' : ''}">${bild(d.person)}
+      <div class="buch-text"><b>${esc(personName(d.person))}</b><span>${esc(d.bild || '')} ${esc(d.text)}</span>
+      <span class="leise klein">${esc([d.grund, monatVon(d.schluessel)].filter(Boolean).join(', '))}</span></div>
+      ${d.erledigt ? '<span class="pille gut">Erledigt</span>' : '<span class="pille">Offen</span>'}</li>`).join('')}</ul></section>`;
+  }
+  return html + leiste();
+}
+
+const STRAF_EMOJIS = ['🧽', '🍰', '🥯', '🧈', '🧅', '🎭', '📜', '🤸', '🐷', '🎤', '💃', '🧹', '☕', '🍀', '🤡', '❗'];
+function strafeFelder(p) {
+  return `<label class="feld-label">Strafe<input id="${p}-text" class="feld" maxlength="80" required data-merken placeholder="Ein Lied über Zwiebeln singen"></label>
+    <div class="zeile"><label class="feld-label">Bild<select id="${p}-bild" class="feld" data-merken>${STRAF_EMOJIS.map(e => `<option>${e}</option>`).join('')}</select></label>
+      <label class="feld-label">Wahrscheinlichkeit in %<input id="${p}-prozent" class="feld" type="number" inputmode="numeric" min="1" max="100" value="10" required data-merken></label></div>
+    <label class="haken"><input id="${p}-spass" type="checkbox" data-merken> Spaßstrafe <span class="leise klein">(nur zum Lachen, tut keinem weh)</span></label>`;
+}
+function strafeLesen(p) {
+  return {
+    text: document.getElementById(p + '-text').value.trim(), bild: document.getElementById(p + '-bild').value,
+    prozent: prozentLesen(document.getElementById(p + '-prozent').value), spass: document.getElementById(p + '-spass').checked,
+  };
+}
+const prozentLesen = v => Math.max(1, Math.min(100, Math.round(zahlLesen(v)) || 1));
+
+const pause = ms => new Promise(r => setTimeout(r, ms));
+// Dreht das gezeichnete Rad auf ein Feld. Währenddessen wird nicht neu gezeichnet.
+async function radAnimieren(feld) {
+  const g = document.querySelector('.rad-dreh');
+  if (!g || !feld) return;
+  const ruhig = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ziel = zielWinkel(feld, S.winkel);
+  S.dreht = true;
+  document.body.classList.add('busy');
+  try {
+    oben();
+    g.getBoundingClientRect();
+    g.style.transition = ruhig ? 'none' : 'transform 5.2s cubic-bezier(.1,.65,.1,1)';
+    g.style.transform = `rotate(${ziel}deg)`;
+    await pause(ruhig ? 400 : 5500);
+    S.winkel = ziel % 360;
+    navigator.vibrate?.(120);
+  } finally {
+    S.dreht = false;
+    document.body.classList.remove('busy');
+  }
+}
+
+function ergebnisZeigen(f, ueber, unter) {
+  blattZeigen(`<p class="leise">${ueber}</p><div class="ergebnis-bild">${esc(f.bild || (f.spass ? '🎭' : '❗'))}</div>
+    <h2 class="ergebnis-text">${esc(f.text)}</h2>
+    ${unter ? `<p class="leise klein">${unter}</p>` : ''}
+    <button class="knopf breit" data-a="blatt-zu">Alles klar</button>`);
+  if (f.spass) konfetti();
+}
+
+// ---------- Profil ----------
+function ansichtProfil() {
+  let html = `<header class="kopf">${logo()}<div class="kopf-mitte"><h1>${S.ich ? esc(personName(S.ich)) : 'Dein Profil'}</h1><div class="kopf-unter">${S.ich ? 'Dein Profilbild und deine Benachrichtigungen' : ''}</div></div>
+    ${S.ich ? '<button class="link" data-a="ich-weg">Nicht du?</button>' : ''}</header>`;
+  if (!S.ich) return html + namenKarte() + leiste();
+  if (S.extra) {
+    if (!S.av) S.av = avatarVon(S.ich);
+    const hatFoto = S.extra.bilder.find(b => b.person === S.ich)?.foto;
+    const geaendert = JSON.stringify(S.av) !== JSON.stringify(avatarVon(S.ich));
+    html += `<section class="karte profil">
+      <div class="profil-bild">${hatFoto && !geaendert ? bild(S.ich, 'av-gross') : `<span class="av av-gross">${avatarSvg(S.av)}</span>`}</div>
+      <div class="profil-knoepfe">
+        <button class="knopf zweit" data-a="av-zufall">${ICON.wuerfel}Zufall</button>
+        <label class="knopf zweit" for="foto-datei">${ICON.kamera}Foto nehmen<input id="foto-datei" class="unsichtbar" type="file" accept="image/*"></label>
+      </div>
+      ${hatFoto ? '<button class="link rot" data-a="foto-weg">Foto entfernen</button>' : ''}
+      <div class="av-tabs" role="tablist">${REIHEN.map(([k, n]) => `<button role="tab" aria-selected="${S.avTab === k}" class="av-tab${S.avTab === k ? ' an' : ''}" data-a="av-tab" data-v="${k}">${n}</button>`).join('')}</div>
+      <div class="av-wahl">${auswahl(S.avTab).map(v => `<button class="av-teil${S.av[S.avTab] === v ? ' an' : ''}" data-a="av-teil" data-v="${v}" aria-label="${teilName(S.avTab, v)}" aria-pressed="${S.av[S.avTab] === v}"><span class="av">${avatarSvg({ ...S.av, [S.avTab]: v })}</span></button>`).join('')}</div>
+      <button class="knopf breit" data-a="av-speichern"${geaendert || hatFoto ? '' : ' disabled'}>${geaendert || !hatFoto ? (geaendert ? 'Profilbild speichern' : 'Gespeichert') : 'Dieses Bild statt Foto nehmen'}</button>
+      <p class="leise klein mitte-text">Dein Bild sehen alle, die den Klassencode haben.</p>
+    </section>`;
+  }
+  const zeile = erinnerungZeile();
+  if (zeile) {
+    html += `<section class="karte"><h2>Benachrichtigungen</h2>
+      <p class="leise klein">Eine Woche vor dem MMM, am Tag davor um 10 Uhr und wenn bei dir noch etwas fehlt.</p>${zeile}</section>`;
+  }
+  const meine = drehsSichtbar().filter(d => d.person === S.ich);
+  if (meine.length) {
+    html += `<section class="karte"><h2>Deine Strafen</h2><ul class="buch">${meine.map(d => `<li class="${d.erledigt ? 'fertig' : ''}">
+      <div class="buch-text"><b>${d.gedreht ? `${esc(d.bild || '')} ${esc(d.text)}` : 'Noch nicht gedreht'}</b><span class="leise klein">${esc([d.grund, monatVon(d.schluessel)].filter(Boolean).join(', '))}</span></div>
+      <span class="pille${d.erledigt ? ' gut' : ''}">${d.erledigt ? 'Erledigt' : 'Offen'}</span></li>`).join('')}</ul></section>`;
+  }
+  return html + installKarte() + leiste();
+}
+
 // ---------- Moderation ----------
 function modName() {
   if (S.rolle === 'admin') return 'Admin';
@@ -484,9 +788,9 @@ function ansichtModeration() {
     <span class="kopf-platz"></span>
   </header>`;
   if (!S.rolle) return kopf + loginKarte();
-  const tabs = [['termin', 'Termin'], ['liste', 'Einkauf'], ['leute', 'Leute'], ['mehr', 'Mehr']];
-  const inhalt = { termin: tabTermin, liste: tabListe, leute: tabLeute, mehr: tabMehr }[S.tab]();
-  return kopf + `<nav class="tabs" role="tablist">${tabs.map(([k, n]) =>
+  const tabs = [['termin', 'Termin'], ['liste', 'Einkauf'], ['leute', 'Leute'], ...(S.extra ? [['rad', 'Rad']] : []), ['mehr', 'Mehr']];
+  const inhalt = { termin: tabTermin, liste: tabListe, leute: tabLeute, rad: tabRad, mehr: tabMehr }[S.tab]();
+  return kopf + `<nav class="tabs" role="tablist" style="--n:${tabs.length}">${tabs.map(([k, n]) =>
     `<button role="tab" aria-selected="${S.tab === k}" class="tab${S.tab === k ? ' an' : ''}" data-a="tab" data-tab="${k}">${n}</button>`).join('')}</nav>` + inhalt;
 }
 
@@ -692,16 +996,67 @@ function tabLeute() {
     ${admin ? '<p class="leise klein">Moderatoren dürfen Termine, Einkaufsliste und Namen ändern. Jeder bekommt eine eigene PIN, die du ihm sagst.</p>' : ''}
     <ul class="leute-liste">${leute.map(p => `<li>
       <div class="leute-zeile">
+        ${bild(p.id)}
         <input class="feld" data-person="${p.id}" value="${esc(p.name)}" maxlength="40" aria-label="Name ändern">
         ${p.abo ? `<span class="glocke" title="Hat Benachrichtigungen aktiviert" aria-label="Benachrichtigungen an">${ICON.glocke}</span>` : ''}
         ${p.mod ? '<span class="pille mod">Moderator</span>' : ''}
         <button class="knopf-icon klein" data-a="person-weg" data-id="${p.id}" aria-label="${esc(p.name)} entfernen">${ICON.muell}</button>
       </div>
       ${admin ? modZeile(p) : ''}
+      ${S.extra?.bilder.find(b => b.person === p.id)?.foto ? `<button class="link rot klein" data-a="foto-weg-mod" data-id="${p.id}">Foto entfernen</button>` : ''}
     </li>`).join('')}</ul>
     ${leute.length ? `<p class="leise klein">Namen ändern: einfach reinschreiben, gespeichert wird beim Verlassen des Feldes.
       <span class="inline-ic">${ICON.glocke}</span> = hat Benachrichtigungen aktiviert (${leute.filter(p => p.abo).length} von ${leute.length}).</p>` : ''}
   </section>`;
+}
+
+// Wer etwas vergessen hat, Strafen auf dem Rad, Vorschläge und offene Strafen
+function tabRad() {
+  const heute = iso(jetzt());
+  const gewesen = S.termine.filter(t => t.datum <= heute && !t.abgesagt).reverse();
+  const wahl = gewesen.length ? gewesen : [S.termine.find(t => t.schluessel === S.gewaehlt)];
+  if (!wahl.some(t => t.schluessel === S.radTermin)) S.radTermin = wahl[0].schluessel;
+  const L = lage(S.radTermin);
+  const dabei = new Set(L.dabei.map(a => a.person));
+  const leute = [...S.daten.personen].sort((a, b) => Number(dabei.has(b.id)) - Number(dabei.has(a.id)));
+  const felder = anteile(S.extra.strafen);
+  const anteilVon = id => felder.find(f => f.id === id)?.anteil || 0;
+  const summe = felder.reduce((n, f) => n + f.prozent, 0);
+  const vorschlaege = S.extra.strafen.filter(x => !x.aktiv);
+  const nichtFertig = S.extra.drehs.filter(d => !d.erledigt);
+  return `<section class="karte">
+    <h2>Wer hat etwas vergessen?</h2>
+    <form class="spalte" data-form="vergessen">
+      <label class="feld-label">Bei welchem MMM<select id="rad-termin" class="feld">${wahl.map(t => `<option value="${t.schluessel}"${t.schluessel === S.radTermin ? ' selected' : ''}>${kurzDatum(t.datum)} ${ausIso(t.datum).getFullYear()}</option>`).join('')}</select></label>
+      <div class="vergessen-liste">${leute.map(p => {
+        const idx = L.zu.vonPerson[p.id];
+        return `<label class="haken"><input type="checkbox" data-vergessen="${p.id}">${bild(p.id)}<span>${esc(p.name)}
+          <span class="leise klein">${idx !== undefined ? esc(L.auf.posten[idx].text) : dabei.has(p.id) ? 'nichts ausgesucht' : 'war nicht dabei'}</span></span></label>`;
+      }).join('')}</div>
+      <label class="feld-label">Was war los? <span class="leise">(leer lassen: der Posten wird eingetragen)</span><input id="rad-grund" class="feld" maxlength="120" placeholder="Mett zu Hause liegen lassen"></label>
+      <button class="knopf">Ans Rad schicken</button>
+    </form>
+  </section>
+  ${nichtFertig.length ? `<section class="karte"><h2>Offene Strafen</h2><ul class="buch">${nichtFertig.map(d => `<li>${bild(d.person)}
+    <div class="buch-text"><b>${esc(personName(d.person))}</b><span>${d.gedreht ? `${esc(d.bild || '')} ${esc(d.text)}` : 'Noch nicht gedreht'}</span><span class="leise klein">${esc(d.grund)}</span>
+    <span class="knopf-reihe">${d.gedreht ? `<button class="knopf klein zweit" data-a="dreh-erledigt" data-id="${d.id}">Erledigt</button>` : ''}<button class="link rot" data-a="dreh-weg" data-id="${d.id}">Streichen</button></span></div></li>`).join('')}</ul></section>` : ''}
+  ${vorschlaege.length ? `<section class="karte"><h2>Vorschläge</h2><ul class="buch">${vorschlaege.map(x => `<li><span class="dran-emoji">${esc(x.bild || '❗')}</span>
+    <div class="buch-text"><b>${esc(x.text)}</b><span class="leise klein">${x.prozent} %${x.spass ? ', Spaß' : ''}${x.von ? ', von ' + esc(personName(x.von)) : ''}</span>
+    <span class="knopf-reihe"><button class="knopf klein" data-a="strafe-annehmen" data-id="${x.id}">Annehmen</button><button class="link rot" data-a="strafe-weg" data-id="${x.id}">Ablehnen</button></span></div></li>`).join('')}</ul></section>` : ''}
+  <section class="karte">
+    <h2>Strafen auf dem Rad</h2>
+    ${felder.length ? `<p class="leise klein">Änderungen werden beim Verlassen des Feldes gespeichert. Zusammen ${summe} %${summe === 100 ? '.' : ', das wird auf 100 % umgerechnet. Die echte Wahrscheinlichkeit steht jeweils daneben.'}</p>` : ''}
+    <ul class="strafen-liste">${S.extra.strafen.filter(x => x.aktiv).map(x => `<li data-strafe="${x.id}">
+      <input class="feld emoji-feld" data-sf="bild" value="${esc(x.bild)}" maxlength="16" aria-label="Bild (Emoji)">
+      <textarea class="feld" data-sf="text" rows="2" maxlength="80" aria-label="Strafe">${esc(x.text)}</textarea>
+      <button class="knopf-icon klein" data-a="strafe-weg" data-id="${x.id}" aria-label="${esc(x.text)} löschen">${ICON.muell}</button>
+      <div class="strafe-unten"><label><input class="feld mini" data-sf="prozent" type="number" inputmode="numeric" min="1" max="100" value="${x.prozent}" aria-label="Wahrscheinlichkeit in Prozent"> %</label>
+        <span class="leise klein">echt: ${prozentText(anteilVon(x.id))}</span>
+        <label class="haken"><input type="checkbox" data-sf="spass"${x.spass ? ' checked' : ''}> Spaß</label></div></li>`).join('')}</ul>
+    ${felder.length ? '' : '<button class="knopf zweit breit" data-a="strafen-vorlage">Startstrafen übernehmen</button>'}
+  </section>
+  <section class="karte"><h2>Neue Strafe</h2>
+    <form class="spalte" data-form="strafe-neu">${strafeFelder('n')}<button class="knopf">Aufs Rad setzen</button></form></section>`;
 }
 
 function teilLink() {
@@ -720,7 +1075,7 @@ function tabMehr() {
         <div class="zeile"><input id="e-tage" class="feld mini" type="number" min="0" max="14" value="${e.tage}" aria-label="Tage vorher"> Tage vorher um
         <input id="e-uhr" class="feld mini" type="number" min="0" max="23" value="${e.uhr}" aria-label="Uhrzeit"> Uhr</div></div>
       <label class="haken"><input id="e-erinnerung" type="checkbox"${e.erinnerung !== false ? ' checked' : ''}> Erinnerungen verschicken
-        <span class="leise klein">(an alle mit Benachrichtigungen: fest am Tag vorher um 10 Uhr „Morgen ist MMM“ mit dem, was man mitbringt, und zur Zeit unten, falls noch die Stimme oder der Posten fehlt)</span></label>
+        <span class="leise klein">(fest um 10 Uhr: eine Woche vorher „In einer Woche ist MMM“ und am Tag vorher „Morgen ist MMM“ mit dem, was man mitbringt; dazu zur Zeit unten, falls noch die Stimme oder der Posten fehlt)</span></label>
       <div class="feld-label">Die Erinnerung kommt
         <div class="zeile"><input id="e-etage" class="feld mini" type="number" min="0" max="14" value="${e.erinnerungTage}" aria-label="Tage vorher"> Tage vorher um
         <input id="e-euhr" class="feld mini" type="number" min="0" max="23" value="${e.erinnerungUhr}" aria-label="Uhrzeit der Erinnerung"> Uhr</div></div>
@@ -796,18 +1151,101 @@ const AKTIONEN = {
   async ich(el) {
     S.ich = el.dataset.id;
     speicher.set(K.ich, S.ich);
+    S.av = null;
     render();
-    if (S.push === 'an') { await pushStatusLaden(); render(); }
+    await pushStatusLaden();
+    render();
+  },
+  gehe(el) {
+    if (S.dreht) return;
+    if (el.dataset.v !== 'profil') S.av = null;
+    S.ansicht = el.dataset.v;
+    render();
+    window.scrollTo(0, 0);
+  },
+  sitz(el) {
+    const L = lage();
+    const id = el.dataset.id;
+    const idx = L.zu.vonPerson[id];
+    const wer = id === S.ich ? 'Du' : personName(id);
+    toast(L.ph !== 'anmeldung' && idx !== undefined
+      ? `${wer} ${id === S.ich ? 'bringst' : 'bringt'} mit: ${L.auf.posten[idx].text}`
+      : `${wer} ${id === S.ich ? 'bist' : 'ist'} dabei`);
+  },
+  'blatt-zu'() { blattWeg(); },
+  kalender() {
+    const url = URL.createObjectURL(new Blob([kalenderText(S.termine, iso(jetzt()), teilLink())], { type: 'text/calendar' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mmm.ics';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('Öffne die Datei, dann landen die Termine in deinem Kalender.');
+  },
+  async 'rad-drehen'(el) {
+    if (S.busy || S.dreht) return;
+    S.busy = true;
+    let d;
+    try {
+      S.verdeckt = el.dataset.id;
+      d = await api.radDrehen(S.code, el.dataset.id);
+      S.extra = await api.extra(S.code);
+      S.roh = '';
+      render();
+      await radAnimieren(anteile(S.extra.strafen).find(f => f.id === d.strafe));
+    } catch (e) {
+      toast(fehlerText(e), 'schlecht');
+      d = null;
+    } finally {
+      S.verdeckt = null;
+      S.busy = false;
+    }
+    render();
+    if (d) ergebnisZeigen(d, `${esc(personName(d.person))} bekommt`, 'Steht jetzt im Strafenbuch.');
+  },
+  async 'rad-probe'() {
+    if (S.busy || S.dreht) return;
+    const f = auslosen(anteile(S.extra.strafen));
+    await radAnimieren(f);
+    render();
+    ergebnisZeigen(f, 'Nur geprobt. Es wäre geworden', 'Zählt nicht.');
+  },
+  'av-tab'(el) { S.avTab = el.dataset.v; render(); },
+  'av-teil'(el) { S.av = { ...S.av, [S.avTab]: el.dataset.v }; render(); },
+  'av-zufall'() { S.av = zufall(); render(); },
+  async 'av-speichern'() {
+    const ok = await mitLaden(() => api.bildSetzen(S.code, S.ich, S.av, ''), 'Profilbild gespeichert');
+    if (ok) { S.av = null; render(); konfetti(); }
+  },
+  async 'foto-weg'() { await mitLaden(() => api.bildSetzen(S.code, S.ich, null, ''), 'Foto entfernt'); },
+  async 'foto-weg-mod'(el) {
+    if (!confirm(`Das Foto von ${personName(el.dataset.id)} entfernen?`)) return;
+    await mitLaden(() => api.radAdmin(S.mod, 'foto_loeschen', { person: el.dataset.id }), 'Foto entfernt');
+  },
+  async 'dreh-erledigt'(el) { await mitLaden(() => api.radAdmin(S.mod, 'erledigt', { id: el.dataset.id, erledigt: true }), 'Erledigt'); },
+  async 'dreh-weg'(el) {
+    if (!confirm('Diesen Eintrag streichen? Er verschwindet dann auch aus dem Strafenbuch.')) return;
+    await mitLaden(() => api.radAdmin(S.mod, 'dreh_loeschen', { id: el.dataset.id }), 'Gestrichen');
+  },
+  async 'strafe-annehmen'(el) {
+    const x = S.extra.strafen.find(y => y.id === el.dataset.id);
+    if (x) await mitLaden(() => api.radAdmin(S.mod, 'strafe', { id: x.id, text: x.text, bild: x.bild, prozent: x.prozent, spass: x.spass }), 'Steht jetzt auf dem Rad');
+  },
+  async 'strafe-weg'(el) {
+    const x = S.extra.strafen.find(y => y.id === el.dataset.id);
+    if (!x || !confirm(`„${x.text}“ löschen?`)) return;
+    await mitLaden(() => api.radAdmin(S.mod, 'strafe_loeschen', { id: x.id }), 'Gelöscht');
+  },
+  async 'strafen-vorlage'() {
+    await mitLaden(async () => { for (const x of STRAFEN) await api.radAdmin(S.mod, 'strafe', x); }, 'Startstrafen stehen auf dem Rad');
   },
   async 'push-an'() {
+    blattWeg();
     if (!S.ich) { toast('Tipp zuerst oben auf deinen Namen.'); return; }
     if (S.busy) return;
     S.busy = true;
     try {
-      const abo = await abonnieren();
-      await api.abo(S.code, S.ich, abo.toJSON());
-      speicher.set(K.abo, S.ich);
-      S.push = 'an';
+      await pushAnmelden();
       toast('Benachrichtigungen sind an', 'gut');
     } catch (e) {
       if (e.code === 'blockiert') { S.push = 'blockiert'; toast('Benachrichtigungen wurden nicht erlaubt.'); }
@@ -828,6 +1266,7 @@ const AKTIONEN = {
         await abo.unsubscribe();
       }
       speicher.weg(K.abo);
+      speicher.set(K.pushAus, true);
       S.push = 'aus';
       toast('Benachrichtigungen sind aus');
     } catch (e) {
@@ -835,7 +1274,7 @@ const AKTIONEN = {
     }
     render();
   },
-  'ich-weg'() { S.ich = null; speicher.weg(K.ich); render(); oben(); },
+  'ich-weg'() { S.ich = null; S.av = null; speicher.weg(K.ich); render(); oben(); },
   async dabei(el) {
     const L = lage();
     const wert = el.dataset.v === '1';
@@ -843,6 +1282,7 @@ const AKTIONEN = {
     const ok = await mitLaden(() => api.antworten(S.code, L.t.schluessel, S.ich, wert),
       wert ? (L.ph === 'liste' ? 'Schön! Such dir jetzt was aus.' : 'Schön, du bist dabei!') : 'Alles klar, du bist raus.');
     if (ok && !wert) gesehenSetzen(L.t, '');
+    if (ok && wert) konfetti();
   },
   async nehmen(el) {
     if (!S.ich) { toast('Tipp zuerst oben auf deinen Namen.'); oben(); return; }
@@ -991,6 +1431,30 @@ const AKTIONEN = {
 };
 
 const FORMULARE = {
+  async vorschlag(f) {
+    if (!S.ich) { toast('Wähl zuerst unter „Tisch“ deinen Namen.'); return; }
+    const x = strafeLesen('v');
+    const ok = await mitLaden(() => api.strafeVorschlagen(S.code, S.ich, x), 'Vorgeschlagen. Die Moderation schaut drüber.');
+    if (ok) { document.querySelector('form[data-form="vorschlag"]')?.reset(); document.getElementById('vorschlag-karte').open = false; }
+  },
+  async 'strafe-neu'() {
+    const x = strafeLesen('n');
+    const ok = await mitLaden(() => api.radAdmin(S.mod, 'strafe', x), 'Steht jetzt auf dem Rad');
+    if (ok) document.querySelector('form[data-form="strafe-neu"]')?.reset();
+  },
+  async vergessen() {
+    const ids = [...document.querySelectorAll('[data-vergessen]:checked')].map(el => el.dataset.vergessen);
+    if (!ids.length) { toast('Wähl mindestens eine Person aus.'); return; }
+    const L = lage(S.radTermin);
+    const eigen = document.getElementById('rad-grund').value.trim();
+    await mitLaden(async () => {
+      for (const id of ids) {
+        const idx = L.zu.vonPerson[id];
+        const grund = eigen || (idx !== undefined ? `${L.auf.posten[idx].text} vergessen` : 'Etwas vergessen');
+        await api.radAdmin(S.mod, 'vergessen', { person: id, schluessel: S.radTermin, grund: grund.slice(0, 120) });
+      }
+    }, ids.length === 1 ? `${personName(ids[0])} muss ans Rad` : `${ids.length} Leute müssen ans Rad`);
+  },
   code() {
     const v = document.getElementById('code-feld').value.trim();
     if (!v) return;
@@ -1134,9 +1598,33 @@ document.addEventListener('input', e => {
   }
 });
 
+async function strafeSpeichern(el) {
+  const li = el.closest('[data-strafe]');
+  const f = k => li.querySelector(`[data-sf="${k}"]`);
+  const alt = S.extra.strafen.find(x => x.id === li.dataset.strafe);
+  const x = { id: alt.id, text: f('text').value.replace(/\s+/g, ' ').trim() || alt.text, bild: f('bild').value.trim(), prozent: prozentLesen(f('prozent').value), spass: f('spass').checked };
+  const ok = await mitLaden(() => api.radAdmin(S.mod, 'strafe', x), 'Gespeichert');
+  if (!ok) render();
+}
+
+async function fotoNehmen(el) {
+  const datei = el.files?.[0];
+  if (!datei) return;
+  await mitLaden(async () => {
+    const foto = await fotoVerkleinern(datei);
+    await api.bildSetzen(S.code, S.ich, null, foto);
+    S.av = null;
+  }, 'Foto gespeichert');
+}
+
 document.addEventListener('change', e => {
   if (e.target.dataset.person) personUmbenennen(e.target);
+  else if (e.target.dataset.sf) strafeSpeichern(e.target);
+  else if (e.target.id === 'rad-termin') { S.radTermin = e.target.value; render(); }
+  else if (e.target.id === 'foto-datei') fotoNehmen(e.target);
 });
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') blattWeg(); });
 
 // ---------- App auf dem Startbildschirm ----------
 addEventListener('beforeinstallprompt', e => {
@@ -1171,11 +1659,11 @@ if (!S.code) {
 
 // Alle 20 Sekunden nachsehen, ob sich etwas getan hat (nur wenn die Seite sichtbar ist)
 setInterval(() => {
-  if (document.visibilityState !== 'visible' || S.ansicht !== 'haupt' || S.busy || !S.code) return;
+  if (document.visibilityState !== 'visible' || !ANSICHTEN_NUTZER.includes(S.ansicht) || S.busy || S.dreht || !S.code) return;
   neuLaden();
 }, 20000);
 // Jede Minute neu zeichnen, damit z. B. Montag 18 Uhr die Liste von selbst erscheint
 setInterval(() => { if (S.ansicht === 'haupt' && !S.busy && S.daten) { termineBerechnen(); render(); } }, 60000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && S.ansicht === 'haupt' && S.code && !S.busy) neuLaden();
+  if (document.visibilityState === 'visible' && ANSICHTEN_NUTZER.includes(S.ansicht) && S.code && !S.busy && !S.dreht) neuLaden();
 });

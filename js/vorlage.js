@@ -11,5 +11,18 @@ export const VORLAGE = [
 ];
 
 // Liste kommt 2 Tage vorher um 18 Uhr, Erinnerung 1 Tag vorher um 18 Uhr,
-// dazu fest am Tag vorher um 10 Uhr "Morgen ist MMM" (vortagUhr, nicht in der App einstellbar)
-export const EINSTELLUNGEN = { tage: 2, uhr: 18, erinnerung: true, erinnerungTage: 1, erinnerungUhr: 18, vortagUhr: 10 };
+// dazu fest um 10 Uhr: eine Woche vorher "In einer Woche ist MMM" (wocheUhr) und am Tag vorher
+// "Morgen ist MMM" (vortagUhr), beides nicht in der App einstellbar
+export const EINSTELLUNGEN = { tage: 2, uhr: 18, erinnerung: true, erinnerungTage: 1, erinnerungUhr: 18, vortagUhr: 10, wocheUhr: 10 };
+
+// Startstrafen fürs Bestrafungsrad (in der App änderbar). prozent: Wahrscheinlichkeit, spass: nur zum Lachen
+export const STRAFEN = [
+  { text: 'Nach dem MMM alle Tische abwischen', bild: '🧽', prozent: 20, spass: false },
+  { text: 'Beim nächsten Mal Butter und Gewürze extra mitbringen', bild: '🧈', prozent: 15, spass: false },
+  { text: 'Einen Kuchen für alle mitbringen', bild: '🍰', prozent: 10, spass: false },
+  { text: 'Drei Leuten ein Mettbrötchen schmieren', bild: '🥯', prozent: 15, spass: false },
+  { text: 'Ein Gedicht über Mett vortragen (mindestens vier Zeilen)', bild: '📜', prozent: 12, spass: true },
+  { text: 'Zehn Hampelmänner vor allen', bild: '🤸', prozent: 12, spass: true },
+  { text: 'Grunzen, sobald jemand „Mett“ sagt', bild: '🐷', prozent: 11, spass: true },
+  { text: 'Glück gehabt, diesmal keine Strafe', bild: '🍀', prozent: 5, spass: true },
+];

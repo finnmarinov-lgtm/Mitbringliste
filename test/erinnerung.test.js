@@ -1,5 +1,5 @@
 // Prueft, wer wann erinnert wird. Aufruf: node test/erinnerung.test.js
-import { planen } from '../erinnerung/planen.js';
+import { planen, naechsteFaelligkeit } from '../erinnerung/planen.js';
 import { VORLAGE } from '../js/vorlage.js';
 
 let fehler = 0;
@@ -84,6 +84,34 @@ pruef(planen(frisch(), new Date('2026-10-07T07:30')).length === 0, 'Vortag: am T
 pruef(planen({ ...frisch(), einstellungen: { erinnerung: false } }, new Date('2026-10-06T10:07')).length === 0, 'Vortag: ausgeschaltet heißt ganz aus');
 const g10 = frisch(); g10.einstellungen = { erinnerungTage: 2, erinnerungUhr: 18 };
 pruef(kurz(planen(g10, new Date('2026-10-05T18:05'))) === 'B:aussuchen D:abstimmen', 'frühere Erinnerung (2 Tage vorher) bleibt wie sie ist');
+
+// ---------- Eine Woche vorher um 10 Uhr ----------
+const gw = () => ({ ...basis(), gesendet: [] });
+pruef(planen(gw(), new Date('2026-09-30T09:59')).length === 0, 'Woche vorher 9:59: noch nichts');
+v = planen(gw(), new Date('2026-09-30T10:00'));
+pruef(kurz(v) === 'A:woche B:woche D:woche', 'Woche vorher 10:00: alle außer Absagen', kurz(v));
+pruef(v.find(e => e.person === 'id-D').text.startsWith('Melde dich jetzt an') && v[0].text.startsWith('Du bist schon angemeldet'), 'Woche vorher: Text', v.find(e => e.person === 'id-D').text);
+pruef(planen(gw(), new Date('2026-10-01T10:00')).length === 0, 'einen Tag später stimmt "in einer Woche" nicht mehr');
+pruef(planen(gw(), new Date('2026-10-05T10:00')).length === 0, 'zwei Tage vorher keine Wochen-Erinnerung');
+const gw2 = gw(); gw2.gesendet = [{ schluessel: T, person: 'id-D', art: 'woche' }];
+pruef(kurz(planen(gw2, new Date('2026-09-30T15:00'))) === 'A:woche B:woche', 'Woche nicht doppelt');
+// 06.01.2027 ist Heilige Drei Könige: solange ungeklärt, keine Wochen-Erinnerung; nach dem Verlegen schon
+const gw3 = { ...gw(), antworten: [] };
+pruef(planen(gw3, new Date('2026-12-30T10:05')).length === 0, 'ungeklärter Feiertag: keine Wochen-Erinnerung');
+gw3.termine = [{ schluessel: '2027-01-06', datum: '2027-01-13', abgesagt: false, frei: false, notiz: '' }];
+pruef(planen(gw3, new Date('2027-01-06T10:05')).length === 4, 'verlegter Termin: eine Woche vor dem neuen Datum');
+// Verlegter Termin genau eine Woche vor dem nächsten regulären
+const gw4 = { ...gw(), antworten: [], termine: [{ schluessel: '2026-11-04', datum: '2026-11-25', abgesagt: false, frei: false, notiz: '' }] };
+pruef(planen(gw4, new Date('2026-11-25T10:05')).every(e => e.art === 'woche' && e.schluessel === '2026-12-02') && planen(gw4, new Date('2026-11-25T10:05')).length === 4, 'am Termintag schon die Wochen-Erinnerung für den nächsten');
+
+// ---------- Nächste Fälligkeit ----------
+const nf = (g, z) => { const x = naechsteFaelligkeit([g], new Date(z)); return x ? x.toString().slice(4, 21) : null; };
+pruef(nf(basis(), '2026-09-29T20:00') === 'Sep 30 2026 10:00', 'nächste: Woche vorher', nf(basis(), '2026-09-29T20:00'));
+pruef(nf(basis(), '2026-09-30T10:00:05') === 'Oct 05 2026 18:00', 'nächste: Liste kommt', nf(basis(), '2026-09-30T10:00:05'));
+pruef(nf(basis(), '2026-10-05T23:00') === 'Oct 06 2026 10:00', 'nächste: Vortag', nf(basis(), '2026-10-05T23:00'));
+pruef(nf(basis(), '2026-10-06T10:00:05') === 'Oct 06 2026 18:00', 'nächste: 18 Uhr', nf(basis(), '2026-10-06T10:00:05'));
+pruef(nf(basis(), '2026-10-06T18:00:05') === 'Oct 28 2026 10:00', 'nächste: eine Woche vor November', nf(basis(), '2026-10-06T18:00:05'));
+pruef(nf({ ...basis(), einstellungen: { erinnerung: false } }, '2026-10-05T23:00') === null, 'ausgeschaltet: nichts');
 
 console.log(fehler ? `\n${fehler} Fehler` : '\nAlles ok');
 process.exit(fehler ? 1 : 0);

@@ -17,6 +17,11 @@ Web-App für das gemeinsame Frühstück am **ersten Mittwoch im Monat**: Jeder s
 | `js/api.js` | Verbindung zu Supabase, dazu der Demo-Modus |
 | `js/vorlage.js` | Startliste (Brötchen, Mett, Butter, Zwiebeln, Gewürze) |
 | `js/regeln.js` | Günstig-Regel: nach zweimal Günstigem ist man bei den teureren Sachen dran |
+| `js/rad.js` | Bestrafungsrad: Wahrscheinlichkeiten, Zeichnung, Drehwinkel |
+| `js/avatar.js` | Profilbilder aus Teilen (Mettigel, Zwiebel, …), Fotos verkleinern |
+| `js/bilder.js` | Kleine Bilder für die Sachen auf der Liste |
+| `js/kalender.js` | Kalenderdatei mit Erinnerungen, für Geräte ohne Benachrichtigungen |
+| `supabase-rad.sql` | Zweiter SQL-Block für Rad und Profilbilder (legt vorher eine Sicherungskopie an, ändert nichts Vorhandenes) |
 | `supabase.sql` | Tabellen und Funktionen, im SQL-Editor ausführen (darf mehrmals laufen) |
 | `js/push.js`, `js/push-schluessel.js` | Gerät für Erinnerungen an- und abmelden, öffentlicher VAPID-Schlüssel |
 | `erinnerung/planen.js` | Wer wann erinnert wird |
@@ -27,6 +32,7 @@ Web-App für das gemeinsame Frühstück am **ersten Mittwoch im Monat**: Jeder s
 | `serve.js` | Testserver: `node serve.js`, dann http://localhost:4174/?demo |
 | `test/aufteilen.test.js` | Prüft die Aufteilung: `node test/aufteilen.test.js` |
 | `test/erinnerung.test.js` | Prüft die Erinnerungen: `TZ=Europe/Berlin node test/erinnerung.test.js` |
+| `test/rad.test.js` | Prüft Rad und Profilbilder: `node test/rad.test.js` |
 | `test/regeln.test.js` | Prüft die Günstig-Regel: `node test/regeln.test.js` |
 
 ## So funktioniert es
@@ -46,11 +52,15 @@ Web-App für das gemeinsame Frühstück am **ersten Mittwoch im Monat**: Jeder s
 
 Der Klassencode steht im Klartext in der Datenbank (er ist ja für alle gedacht). Admin-Code und PINs liegen dort nur als SHA-256-Prüfsumme.
 
-**Erinnerungen:** Wer will, tippt in der App auf „Benachrichtigungen aktivieren“ und erlaubt sie (auf dem iPhone nur, wenn die App auf dem Home-Bildschirm liegt); das schaltet alle Erinnerungen auf einmal ein. Fest am Tag vor dem Termin um 10 Uhr kommt „Morgen ist MMM!“ an alle, die nicht abgesagt haben, mit dem, was man mitbringt (oder „Vergiss nicht, dich in die Liste einzutragen“, oder, wenn die Liste noch nicht da ist, „Vergiss nicht, dass morgen MMM ist“). Außerdem einen Tag vorher um 18 Uhr (einstellbar unter „Mehr“) eine Nachricht an alle, die noch nicht abgestimmt haben („Bist du morgen dabei?“) oder zugesagt, aber nichts ausgesucht haben. Jede Erinnerung geht pro Termin nur einmal raus; sind zwei auf einmal fällig, kommt nur eine Nachricht. Verschickt wird von einem GitHub-Auftrag (`.github/workflows/erinnerung.yml`, alle 30 Minuten) mit Web Push. Er braucht zwei Repository-Secrets: `VAPID_PRIVATE` (privater Teil zu `js/push-schluessel.js`) und `MB_GEHEIM` (Versand-Schlüssel, in der Datenbank nur als Prüfsumme in `mb_system`). Testnachricht: unter Actions → Erinnerungen → „Run workflow“ mit Haken bei „Testnachricht“. Die Protokolle des Auftrags sind öffentlich, deshalb stehen dort nur Zahlen.
+**Oberfläche:** Unten gibt es drei Bereiche: *Tisch* (wer zugesagt hat, sitzt mit Profilbild am Tisch, dazu Abstimmung und Liste), *Rad* und *Ich* (Profilbild bauen oder Foto nehmen, Benachrichtigungen, eigene Strafen).
+
+**Bestrafungsrad:** Die Moderation trägt unter „Rad“ ein, wer etwas vergessen hat; diese Person muss dann drehen. Die Strafen und ihre Wahrscheinlichkeit in Prozent trägt auch die Moderation ein, alle anderen können Strafen vorschlagen. Ergeben die Prozente zusammen nicht 100, werden sie umgerechnet. Ausgelost wird in der Datenbank und genau einmal pro Eintrag, neu laden hilft also nicht. „Probe drehen“ zählt nicht. Solange `supabase-rad.sql` nicht ausgeführt ist, blendet die App Rad und Profilbild-Baukasten aus.
+
+**Erinnerungen:** Sind für alle an. Der Browser verlangt auf jedem Gerät einmal ein „Zulassen“, danach meldet sich das Gerät von selbst an. Es geht im Browser und in der installierten App; nur auf dem iPhone muss die App auf dem Home-Bildschirm liegen, sonst gibt es dort die Termine mit Erinnerung für den Kalender. Fest um 10 Uhr kommen eine Woche vorher „In einer Woche ist MMM!“ (nicht, solange ein Ferientermin ungeklärt ist) und am Tag vorher „Morgen ist MMM!“ mit dem, was man mitbringt. Außerdem einen Tag vorher um 18 Uhr (einstellbar unter „Mehr“) eine Nachricht an alle, die noch nicht abgestimmt oder nichts ausgesucht haben. Wer abgesagt hat, bekommt nichts. Jede Erinnerung geht pro Termin nur einmal raus; sind mehrere auf einmal fällig, kommt nur eine. GitHub startet den Auftrag oft viele Stunden zu spät, deshalb wartet ein Lauf selbst, wenn in den nächsten 13 Stunden etwas fällig wird, und gibt nach 5 Stunden an einen neuen weiter. Verschickt wird von einem GitHub-Auftrag (`.github/workflows/erinnerung.yml`, alle 30 Minuten) mit Web Push. Er braucht zwei Repository-Secrets: `VAPID_PRIVATE` (privater Teil zu `js/push-schluessel.js`) und `MB_GEHEIM` (Versand-Schlüssel, in der Datenbank nur als Prüfsumme in `mb_system`). Testnachricht: unter Actions → Erinnerungen → „Run workflow“ mit Haken bei „Testnachricht“. Die Protokolle des Auftrags sind öffentlich, deshalb stehen dort nur Zahlen.
 
 ## Einrichten (einmalig)
 
-1. In Supabase (Projekt `Petri_heil`) den SQL-Editor öffnen, den Inhalt von `supabase.sql` einfügen und ausführen.
+1. In Supabase (Projekt `Petri_heil`) den SQL-Editor öffnen, erst den Inhalt von `supabase.sql`, dann den von `supabase-rad.sql` einfügen und ausführen.
 2. Die Adresse öffnen, auf „Neue Liste einrichten“ tippen, Namen der Runde, Klassencode und Admin-Code festlegen.
 3. In der Moderation unter „Leute“ die Namen eintragen, unter „Mehr“ den Link kopieren und in den Klassenchat schicken.
 

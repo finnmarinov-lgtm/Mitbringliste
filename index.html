@@ -26,8 +26,10 @@
 <meta name="apple-mobile-web-app-title" content="MMM">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css">
-<script type="module" src="js/app.js"></script>
+<link rel="stylesheet" href="style.css?v=4">
+<!-- Versionsnummern: damit nach einer Aktualisierung nie alte und neue Dateien gemischt werden -->
+<script type="importmap">{ "imports": { "./js/api.js": "./js/api.js?v=4", "./js/vorlage.js": "./js/vorlage.js?v=4", "./js/rad.js": "./js/rad.js?v=4", "./js/avatar.js": "./js/avatar.js?v=4", "./js/bilder.js": "./js/bilder.js?v=4", "./js/kalender.js": "./js/kalender.js?v=4", "./js/push.js": "./js/push.js?v=4", "./js/regeln.js": "./js/regeln.js?v=4", "./js/termine.js": "./js/termine.js?v=4", "./js/aufteilen.js": "./js/aufteilen.js?v=4" } }</script>
+<script type="module" src="js/app.js?v=4"></script>
 </head>
 <body>
 <div id="app"><div class="laden">Lädt …</div></div>

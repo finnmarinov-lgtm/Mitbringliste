@@ -1,7 +1,8 @@
 // Verbindung zur Datenbank (Supabase, dasselbe Projekt wie Petri Heil und Feuer Frei).
 // Mit ?demo in der Adresse läuft stattdessen alles nur im Browser (zum Ausprobieren).
 
-import { VORLAGE, EINSTELLUNGEN } from './vorlage.js';
+import { VORLAGE, EINSTELLUNGEN, STRAFEN } from './vorlage.js';
+import { anteile, auslosen } from './rad.js';
 
 export const SB = {
   url: 'https://yzzipjtounvktdhhvrnt.supabase.co',
@@ -47,6 +48,17 @@ function supabaseApi(gruppe) {
       rpc('mb_einrichten', { p_gruppe: gruppe, p_name: name, p_code: code, p_admin: admin, p_sachen: sachen }),
     abo: (code, person, abo) => rpc('mb_abo_setzen', { p_gruppe: gruppe, p_code: code, p_person: person, p_abo: abo }),
     aboWeg: (code, endpoint) => rpc('mb_abo_loeschen', { p_gruppe: gruppe, p_code: code, p_endpoint: endpoint }),
+    // Bestrafungsrad und Profilbilder (supabase-rad.sql)
+    extra: code => rpc('mb_extra', { p_gruppe: gruppe, p_code: code }),
+    fotos: code => rpc('mb_fotos', { p_gruppe: gruppe, p_code: code }),
+    bildSetzen: (code, person, avatar, foto) =>
+      rpc('mb_bild_setzen', { p_gruppe: gruppe, p_code: code, p_person: person, p_avatar: avatar, p_foto: foto }),
+    strafeVorschlagen: (code, person, s) => rpc('mb_strafe_vorschlagen', {
+      p_gruppe: gruppe, p_code: code, p_person: person, p_text: s.text, p_bild: s.bild, p_prozent: s.prozent, p_spass: s.spass,
+    }),
+    radDrehen: (code, id) => rpc('mb_rad_drehen', { p_gruppe: gruppe, p_code: code, p_dreh: id }),
+    radAdmin: (code, aktion, daten = {}) =>
+      rpc('mb_rad_admin', { p_gruppe: gruppe, p_admin: code, p_aktion: aktion, p_daten: daten }),
   };
 }
 
@@ -68,6 +80,10 @@ function demoApi(gruppe) {
       sachen: VORLAGE, einstellungen: EINSTELLUNGEN,
       personen: DEMO_NAMEN.map(name => ({ id: neueId(), name })), termine: [], antworten: [],
     };
+    schreiben(db);
+  }
+  if (!db.strafen) {
+    Object.assign(db, { strafen: STRAFEN.map(x => ({ ...x, id: neueId(), aktiv: true, von: null })), drehs: [], bilder: [] });
     schreiben(db);
   }
   const warte = () => new Promise(r => setTimeout(r, 120));
@@ -161,6 +177,69 @@ function demoApi(gruppe) {
       db.abos = (db.abos || []).filter(a => a.endpoint !== endpoint);
       schreiben(db);
     },
+    async extra(code) {
+      await warte(); rolle(code);
+      return {
+        strafen: db.strafen, drehs: [...db.drehs].reverse(),
+        bilder: db.bilder.map(b => ({ person: b.person, avatar: b.avatar || null, foto: b.foto ? String(b.zeit) : null })),
+      };
+    },
+    async fotos(code) {
+      await warte(); rolle(code);
+      return Object.fromEntries(db.bilder.filter(b => b.foto).map(b => [b.person, b.foto]));
+    },
+    async bildSetzen(code, pid, avatar, foto) {
+      await warte(); rolle(code); person(pid);
+      let b = db.bilder.find(x => x.person === pid);
+      if (!b) db.bilder.push(b = { person: pid });
+      if (avatar) b.avatar = avatar;
+      if (foto !== null) b.foto = foto || null;
+      b.zeit = Date.now();
+      schreiben(db);
+    },
+    async strafeVorschlagen(code, pid, s) {
+      await warte(); rolle(code); person(pid);
+      db.strafen.push({ ...s, id: neueId(), aktiv: false, von: pid });
+      schreiben(db);
+    },
+    async radDrehen(code, id) {
+      await warte(); rolle(code);
+      const d = db.drehs.find(x => x.id === id);
+      if (!d) throw new ApiFehler('kein_dreh');
+      if (!d.gedreht) {
+        const felder = anteile(db.strafen);
+        if (!felder.length) throw new ApiFehler('rad_leer');
+        const f = auslosen(felder);
+        Object.assign(d, { strafe: f.id, text: f.text, bild: f.bild, spass: f.spass, gedreht: new Date().toISOString() });
+        schreiben(db);
+      }
+      return { ...d };
+    },
+    async radAdmin(code, aktion, d = {}) {
+      await warte();
+      if (rolle(code) === 'klasse') throw new ApiFehler('falscher_code');
+      const dreh = () => db.drehs.find(x => x.id === d.id);
+      switch (aktion) {
+        case 'strafe': {
+          if (!d.text?.trim() || !(d.prozent >= 1 && d.prozent <= 100)) throw new ApiFehler('ungueltig');
+          const neu = { text: d.text.trim(), bild: d.bild || '', prozent: d.prozent, spass: !!d.spass, aktiv: true };
+          if (d.id) Object.assign(db.strafen.find(x => x.id === d.id) || {}, neu);
+          else db.strafen.push({ ...neu, id: neueId(), von: null });
+          break;
+        }
+        case 'strafe_loeschen': db.strafen = db.strafen.filter(x => x.id !== d.id); break;
+        case 'vergessen':
+          person(d.person);
+          db.drehs.push({ id: neueId(), schluessel: d.schluessel, person: d.person, grund: d.grund || '', strafe: null, text: null, bild: null, spass: null, erstellt: new Date().toISOString(), gedreht: null, erledigt: false });
+          break;
+        case 'erledigt': if (dreh()) dreh().erledigt = d.erledigt !== false; break;
+        case 'dreh_loeschen': db.drehs = db.drehs.filter(x => x.id !== d.id); break;
+        case 'foto_loeschen': { const b = db.bilder.find(x => x.person === d.person); if (b) b.foto = null; break; }
+        default: throw new ApiFehler('unbekannte_aktion');
+      }
+      schreiben(db);
+      return {};
+    },
   };
 }
 
@@ -179,9 +258,14 @@ export const FEHLERTEXT = {
   gibt_es_schon: 'Diese Liste ist schon eingerichtet.',
   ungueltig: 'Da stimmt etwas mit der Eingabe nicht.',
   nur_admin: 'Das darf nur der Admin.',
+  zu_viele: 'Es sind schon sehr viele Strafen eingetragen.',
+  rad_leer: 'Auf dem Rad steht noch keine Strafe.',
+  kein_dreh: 'Das wurde inzwischen gelöscht.',
+  foto_zu_gross: 'Das Foto ist zu groß.',
+  kein_bild: 'Diese Datei lässt sich nicht als Bild öffnen.',
   pin_zu_kurz: 'Die PIN muss mindestens 4 Zeichen haben.',
 };
 
 export function fehlerText(e) {
-  return FEHLERTEXT[e?.code] || 'Etwas ist schiefgegangen (' + (e?.code || e?.message || e) + ').';
+  return FEHLERTEXT[e?.code] || FEHLERTEXT[e?.message] || 'Etwas ist schiefgegangen (' + (e?.code || e?.message || e) + ').';
 }

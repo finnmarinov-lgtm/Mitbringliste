@@ -1,5 +1,5 @@
 # Verschickt die Erinnerungen der Mitbringliste (erinnerung/senden.js).
-# Läuft alle 30 Minuten; von Hand startbar, auch mit einer Testnachricht an alle angemeldeten Geräte.
+# Läuft alle 30 Minuten (GitHub lässt davon viele aus, deshalb wartet ein Lauf selbst, wenn bald etwas fällig ist); von Hand startbar, auch mit einer Testnachricht an alle angemeldeten Geräte.
 name: Erinnerungen
 
 on:
@@ -14,16 +14,16 @@ on:
 
 permissions:
   contents: read
-  actions: write   # zum Aktivhalten, siehe letzter Schritt
+  actions: write   # zum Weitergeben und Aktivhalten, siehe unten
 
 concurrency:
-  group: erinnerungen
+  group: erinnerungen${{ inputs.test && '-test' || '' }}
   cancel-in-progress: false
 
 jobs:
   senden:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 330
     env:
       TZ: Europe/Berlin
     steps:
@@ -34,11 +34,19 @@ jobs:
           cache: npm
       - run: npm ci --omit=dev
       - name: Erinnerungen verschicken
+        id: senden
         run: node erinnerung/senden.js
         env:
           MB_GEHEIM: ${{ secrets.MB_GEHEIM }}
           VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
           MB_TEST: ${{ inputs.test }}
+          MB_WARTEN: 'true'
+      # Nach 5 Stunden Warten übernimmt ein neuer Auftrag (GitHub erlaubt höchstens 6 Stunden)
+      - name: An neuen Auftrag weitergeben
+        if: steps.senden.outputs.weiter == 'true'
+        run: gh workflow run erinnerung.yml --repo ${{ github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
       # GitHub schaltet geplante Aufträge nach 60 Tagen ohne Änderungen am Repository ab.
       # Das erneute Einschalten über die Schnittstelle setzt diese Frist zurück.
       - name: Auftrag aktiv halten

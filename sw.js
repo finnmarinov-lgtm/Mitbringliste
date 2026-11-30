@@ -1,8 +1,9 @@
 // Service Worker: macht die Mitbringliste installierbar und zeigt sie auch ohne Netz an.
 // Online wird immer die neueste Fassung geholt, der Speicher ist nur der Notfall.
-const CACHE = 'mitbringliste-v3';
+const CACHE = 'mitbringliste-v4';
 const DATEIEN = ['./', './index.html', './style.css', './manifest.webmanifest', './icon.svg', './icon-192.png',
-  './js/app.js', './js/api.js', './js/aufteilen.js', './js/termine.js', './js/vorlage.js', './js/push.js', './js/push-schluessel.js', './js/regeln.js'];
+  './js/app.js', './js/api.js', './js/aufteilen.js', './js/termine.js', './js/vorlage.js', './js/push.js', './js/push-schluessel.js', './js/regeln.js',
+  './js/rad.js', './js/avatar.js', './js/bilder.js', './js/kalender.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(DATEIEN)).then(() => self.skipWaiting()));
@@ -19,7 +20,8 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   // Supabase und die Ferien-Schnittstelle laufen direkt durch
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(fetch(req).then(res => {
+  // no-cache: immer beim Server nachfragen, sonst mischt der Browser bis zu 10 Minuten lang alte und neue Dateien
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => {
     if (res.ok) {
       const kopie = res.clone();
       caches.open(CACHE).then(c => c.put(req, kopie)).catch(() => {});
