@@ -109,7 +109,7 @@ for (;;) {
   if (process.env.MB_WARTEN !== 'true' || PROBE || TEST) break;
   const jetzt = new Date();
   const naechste = naechsteFaelligkeit(gruppen, jetzt);
-  if (!naechste || naechste - jetzt > VORLAUF) { console.log('In den nächsten Stunden nichts fällig.'); break; }
+  if (!naechste || naechste - jetzt > VORLAUF) { console.log(`In den nächsten Stunden nichts fällig. Nächste Fälligkeit: ${naechste ? naechste.toString().slice(0, 21) : 'keine'}`); break; }
   const bis = Math.min(naechste.getTime() + 5000, ende);
   console.log(`Nächste Fälligkeit ${naechste.toString().slice(0, 21)}, warte ${Math.round((bis - jetzt) / 60000)} Minuten.`);
   await new Promise(r => setTimeout(r, Math.max(0, bis - jetzt)));
