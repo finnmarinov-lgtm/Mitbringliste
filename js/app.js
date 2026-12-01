@@ -427,7 +427,7 @@ function erinnerungZeile() {
     case 'blockiert':
       return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Dein Browser blockiert Benachrichtigungen für diese Seite. Tipp oben neben der Adresse auf das Schloss oder die Regler und erlaube sie.</span>${kalender}</div>`;
     case 'ios':
-      return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Auf dem iPhone gehen Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt (Anleitung unten). Ohne Installieren erinnert dich dein Kalender.</span>${kalender}</div>`;
+      return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Auf dem iPhone gehen Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt (unter „Ich“ auf „App herunterladen“). Ohne Installieren erinnert dich dein Kalender.</span>${kalender}</div>`;
     default:
       return `<div class="erinnerung leise spalte-links"><span>${ICON.glocke} Dieser Browser kann keine Benachrichtigungen. Öffne den Link in Chrome, Firefox oder Edge, oder nimm den Kalender.</span>${kalender}</div>`;
   }
@@ -742,7 +742,7 @@ function ergebnisZeigen(f, ueber, unter) {
 function ansichtProfil() {
   let html = `<header class="kopf">${logo()}<div class="kopf-mitte"><h1>${S.ich ? esc(personName(S.ich)) : 'Dein Profil'}</h1><div class="kopf-unter">${S.ich ? 'Dein Profilbild und deine Benachrichtigungen' : ''}</div></div>
     ${S.ich ? '<button class="link" data-a="ich-weg">Nicht du?</button>' : ''}</header>`;
-  if (!S.ich) return html + namenKarte() + leiste();
+  if (!S.ich) return html + namenKarte() + appKarte() + leiste();
   if (S.extra) {
     if (!S.av) S.av = avatarVon(S.ich);
     const hatFoto = S.extra.bilder.find(b => b.person === S.ich)?.foto;
@@ -771,7 +771,25 @@ function ansichtProfil() {
       <div class="buch-text"><b>${d.gedreht ? `${esc(d.bild || '')} ${esc(d.text)}` : 'Noch nicht gedreht'}</b><span class="leise klein">${esc([d.grund, monatVon(d.schluessel)].filter(Boolean).join(', '))}</span></div>
       <span class="pille${d.erledigt ? ' gut' : ''}">${d.erledigt ? 'Erledigt' : 'Offen'}</span></li>`).join('')}</ul></section>`;
   }
-  return html + installKarte() + leiste();
+  return html + appKarte() + leiste();
+}
+
+// Fester Knopf zum Herunterladen (anders als der Hinweis am Tisch nicht ausblendbar)
+function appKarte() {
+  if (istApp()) return '';
+  return `<section class="karte"><h2>Die App</h2>
+    <p class="leise klein">Dann liegt der MMM als eigenes Symbol auf deinem Startbildschirm.</p>
+    <button class="knopf breit" data-a="app-laden">${ICON.runter}App herunterladen</button></section>`;
+}
+
+// Anleitung, wenn der Browser die App nicht auf Knopfdruck installieren kann
+function installAnleitung() {
+  if (istIOS()) {
+    return `<p>Öffne diese Seite in Safari, tipp unten auf <span class="inline-ic">${ICON.teilen}</span> <b>Teilen</b> und dann auf <b>„Zum Home-Bildschirm“</b>.</p>
+      <p class="leise klein">Beim ersten Öffnen fragt die App nach dem Klassencode: <b class="code">${esc(S.daten.code)}</b></p>`;
+  }
+  return `<p>Tipp im Browser-Menü <span class="inline-ic">${ICON.punkte}</span> auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b>.</p>
+    <p class="leise klein">Steht das dort nicht, hast du die App vielleicht schon. Sonst öffne den Link in Chrome oder Edge.</p>`;
 }
 
 // ---------- Moderation ----------
@@ -1326,6 +1344,11 @@ const AKTIONEN = {
     S.tab = el.dataset.tab;
     render();
   },
+  async 'app-laden'(el) {
+    if (S.installPrompt) { await AKTIONEN.installieren(el); return; }
+    blattZeigen(`<div class="blatt-bild">${ICON.runter}</div><h2>So lädst du die App</h2>${installAnleitung()}
+      <button class="knopf breit" data-a="blatt-zu">Alles klar</button>`);
+  },
   async installieren() {
     const p = S.installPrompt;
     if (!p) return;
@@ -1630,12 +1653,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') blattWeg(); 
 addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   S.installPrompt = e;
-  if (S.ansicht === 'haupt') render();
+  if (ANSICHTEN_NUTZER.includes(S.ansicht)) render();
 });
 addEventListener('appinstalled', () => {
   S.installPrompt = null;
   speicher.set(K.install, true);
-  if (S.ansicht === 'haupt') render();
+  if (ANSICHTEN_NUTZER.includes(S.ansicht)) render();
+  toast('Die App wird installiert', 'gut');
 });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
