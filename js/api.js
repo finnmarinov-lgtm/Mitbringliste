@@ -56,6 +56,10 @@ function supabaseApi(gruppe) {
     strafeVorschlagen: (code, person, s) => rpc('mb_strafe_vorschlagen', {
       p_gruppe: gruppe, p_code: code, p_person: person, p_text: s.text, p_bild: s.bild, p_prozent: s.prozent, p_spass: s.spass,
     }),
+    // Eingefrorene Listen und festgeschriebene günstige Sachen (supabase-frost.sql)
+    stand: code => rpc('mb_stand', { p_gruppe: gruppe, p_code: code }),
+    frostSetzen: (code, schluessel, an) =>
+      rpc('mb_frost_setzen', { p_gruppe: gruppe, p_admin: code, p_schluessel: schluessel, p_an: an }),
     radDrehen: (code, id) => rpc('mb_rad_drehen', { p_gruppe: gruppe, p_code: code, p_dreh: id }),
     radAdmin: (code, aktion, daten = {}) =>
       rpc('mb_rad_admin', { p_gruppe: gruppe, p_admin: code, p_aktion: aktion, p_daten: daten }),
@@ -86,7 +90,9 @@ function demoApi(gruppe) {
     Object.assign(db, { strafen: STRAFEN.map(x => ({ ...x, id: neueId(), aktiv: true, von: null })), drehs: [], bilder: [] });
     schreiben(db);
   }
+  if (!db.frost) { Object.assign(db, { frost: [], guenstig: {} }); schreiben(db); }
   const warte = () => new Promise(r => setTimeout(r, 120));
+  const frostPruefen = schluessel => { if (db.frost.some(f => f.schluessel === schluessel)) throw new ApiFehler('eingefroren'); };
   // wie mb_rolle: 'admin', 'mod' (Personen-ID:PIN) oder 'klasse'
   const rolle = code => {
     db = lesen();
@@ -112,7 +118,7 @@ function demoApi(gruppe) {
       };
     },
     async antworten(code, schluessel, pid, dabei) {
-      await warte(); rolle(code); person(pid);
+      await warte(); rolle(code); person(pid); frostPruefen(schluessel);
       if (dabei === null) db.antworten = db.antworten.filter(a => !(a.schluessel === schluessel && a.person === pid));
       else {
         const a = antwort(schluessel, pid);
@@ -121,7 +127,7 @@ function demoApi(gruppe) {
       schreiben(db);
     },
     async nehmen(code, schluessel, pid, posten) {
-      await warte(); rolle(code); person(pid);
+      await warte(); rolle(code); person(pid); frostPruefen(schluessel);
       const seit = posten ? new Date().toISOString() : null;
       const a = antwort(schluessel, pid);
       if (a) Object.assign(a, { dabei: true, posten: posten || null, seit });
@@ -175,6 +181,27 @@ function demoApi(gruppe) {
     async aboWeg(code, endpoint) {
       await warte(); rolle(code);
       db.abos = (db.abos || []).filter(a => a.endpoint !== endpoint);
+      schreiben(db);
+    },
+    async stand(code) {
+      await warte(); rolle(code);
+      const jetzt = new URLSearchParams(location.search).get('jetzt');
+      const d = jetzt ? new Date(jetzt) : new Date();
+      const heute = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      for (const a of db.antworten) {
+        const t = db.termine.find(x => x.schluessel === a.schluessel) || {};
+        if (a.dabei && !t.abgesagt && (t.datum || a.schluessel) <= heute && !db.guenstig[a.schluessel]) {
+          db.guenstig[a.schluessel] = db.sachen.filter(x => x.guenstig).map(x => x.id);
+        }
+      }
+      schreiben(db);
+      return { frost: db.frost, guenstig: db.guenstig };
+    },
+    async frostSetzen(code, schluessel, an) {
+      await warte();
+      if (rolle(code) === 'klasse') throw new ApiFehler('falscher_code');
+      if (!an) db.frost = db.frost.filter(f => f.schluessel !== schluessel);
+      else if (!db.frost.some(f => f.schluessel === schluessel)) db.frost.push({ schluessel, sachen: db.sachen });
       schreiben(db);
     },
     async extra(code) {
@@ -258,6 +285,7 @@ export const FEHLERTEXT = {
   gibt_es_schon: 'Diese Liste ist schon eingerichtet.',
   ungueltig: 'Da stimmt etwas mit der Eingabe nicht.',
   nur_admin: 'Das darf nur der Admin.',
+  eingefroren: 'Die Liste ist eingefroren. Nur die Moderation kann sie wieder freigeben.',
   zu_viele: 'Es sind schon sehr viele Strafen eingetragen.',
   rad_leer: 'Auf dem Rad steht noch keine Strafe.',
   kein_dreh: 'Das wurde inzwischen gelöscht.',

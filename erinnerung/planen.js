@@ -61,7 +61,9 @@ function planenTermin(g, t, naechster, einst, jetzt) {
   const ids = new Set(g.personen.map(p => p.id));
   const antworten = g.antworten.filter(a => a.schluessel === t.schluessel && ids.has(a.person));
   const dabei = antworten.filter(a => a.dabei);
-  const auf = aufteilen(g.sachen, dabei.length);
+  // Eingefrorene Liste: Aufteilung von damals, und niemand wird mehr ans Eintragen erinnert
+  const frost = (g.frost || []).find(f => f.schluessel === t.schluessel);
+  const auf = aufteilen(frost ? frost.sachen : g.sachen, dabei.length);
   const zu = zuordnen(auf.posten, dabei);
   const frei = [...new Set(auf.posten.filter((_, i) => zu.belegt[i] === null).map(p => p.text))];
   const nochFrei = frei.length ? ` Noch frei: ${frei.slice(0, 3).join(', ')}.` : '';
@@ -81,19 +83,20 @@ function planenTermin(g, t, naechster, einst, jetzt) {
     if (wocheFaellig && a?.dabei !== false && offen(person, 'woche')) {
       nachrichten.push({
         art: 'woche', titel: 'In einer Woche ist MMM!',
-        text: a ? 'Du bist schon angemeldet. Bis nächste Woche!' : 'Melde dich jetzt an: Tipp hier und sag, ob du dabei bist.',
+        text: a ? 'Du bist schon angemeldet. Bis nächste Woche!' : frost ? 'Die Liste ist schon eingefroren.' : 'Melde dich jetzt an: Tipp hier und sag, ob du dabei bist.',
       });
     }
     // Vortag: an alle, die nicht abgesagt haben
     if (vortagFaellig && a?.dabei !== false && offen(person, 'vortag')) {
       let titel = 'Morgen ist MMM!', text;
       if (posten) text = `Vergiss nicht, du bringst mit: ${posten.text}.`;
+      else if (frost) { titel = 'MMM'; text = 'Vergiss nicht, dass morgen MMM ist.'; }
       else if (!a) text = 'Vergiss nicht, dich in die Liste einzutragen.';
       else if (ph === 'liste') text = 'Vergiss nicht, dich in die Liste einzutragen.' + nochFrei;
       else { titel = 'MMM'; text = 'Vergiss nicht, dass morgen MMM ist.'; }
       nachrichten.push({ art: 'vortag', titel, text });
     }
-    if (erinnerungFaellig) {
+    if (erinnerungFaellig && !frost) {
       if (!a && offen(person, 'abstimmen')) {
         nachrichten.push({
           art: 'abstimmen', titel: `Bist du ${wann} dabei?`,

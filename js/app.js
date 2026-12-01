@@ -2,7 +2,7 @@
 import { aufteilen, zuordnen, bedarf, euro, teilText } from './aufteilen.js';
 import { termine, phase, freigabeZeit, kurzDatum, WOCHENTAGE, MONATE, ausIso, iso, ferienLaden } from './termine.js';
 import { pushMoeglich, aboHolen, abonnieren } from './push.js';
-import { istGuenstig, guenstigGesperrt } from './regeln.js';
+import { istGuenstig, guenstigGesperrt, guenstigStand } from './regeln.js';
 import { macheApi, fehlerText, DEMO_CODES } from './api.js';
 import { VORLAGE, EINSTELLUNGEN, STRAFEN } from './vorlage.js';
 import { anteile, auslosen, zielWinkel, radSvg, prozentText } from './rad.js';
@@ -39,6 +39,7 @@ const S = {
   tab: 'termin', fehler: '', busy: false,
   entwurf: null, vorschauN: null, modFormFuer: null, installPrompt: null,
   extra: null,                   // Rad und Profilbilder; null = in der Datenbank noch nicht eingerichtet
+  stand: null, standPause: 0,    // eingefrorene Listen, festgeschriebene günstige Sachen; null = noch nicht eingerichtet
   fotos: {}, fotoStand: '', extraPause: 0,
   dreht: false, winkel: 0, verdeckt: null, // Rad: dreht gerade, aktueller Winkel, noch nicht gezeigtes Ergebnis
   av: null, avTab: 'kopf', radTermin: null,
@@ -79,6 +80,7 @@ const ICON = {
   ich: svg('<circle cx="12" cy="8" r="4.500"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/>'),
   wuerfel: svg('<rect x="3.500" y="3.500" width="17" height="17" rx="4"/><path d="M8.500 8.500v.01M15.500 15.500v.01M15.500 8.500v.01M8.500 15.500v.01M12 12v.01"/>'),
   kamera: svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/>'),
+  frost: svg('<path d="M12 2v20M3.400 7l17.200 10M20.600 7L3.400 17M9.500 3.500L12 6l2.500-2.500M9.500 20.500L12 18l2.500 2.500M3.500 10.500L6.800 9 6 5.500M20.500 13.500L17.200 15l.8 3.500M20.500 10.500L17.200 9l.8-3.500M3.500 13.500L6.800 15 6 18.500"/>'),
   kalender: svg('<rect x="3.500" y="5" width="17" height="16" rx="3"/><path d="M3.500 10h17M8 3v4M16 3v4"/>'),
   glocke: svg('<path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/>'),
 };
@@ -98,12 +100,13 @@ function toast(text, art = '') {
 // ---------- Daten ----------
 async function neuLaden(erzwingen = false) {
   try {
-    const [d, x] = await Promise.all([api.laden(S.code), extraLaden()]);
-    const roh = JSON.stringify([d, x]);
+    const [d, x, st] = await Promise.all([api.laden(S.code), extraLaden(), standLaden()]);
+    const roh = JSON.stringify([d, x, st]);
     if (!erzwingen && roh === S.roh) return;
     S.roh = roh;
     S.daten = d;
     S.extra = x;
+    S.stand = st;
     fotosLaden();
     if ((d.rolle === 'admin' || d.rolle === 'mod') && !S.mod) S.mod = S.code;
     if (S.ich && !d.personen.some(p => p.id === S.ich)) { S.ich = null; speicher.weg(K.ich); }
@@ -145,6 +148,17 @@ async function extraLaden() {
   }
 }
 
+// Eingefrorene Listen und festgeschriebene günstige Sachen (ohne den SQL-Block dazu läuft die App wie vorher)
+async function standLaden() {
+  if (Date.now() < S.standPause) return S.stand;
+  try {
+    return await api.stand(S.code);
+  } catch (e) {
+    if (e.code === 'kein_sql') { S.standPause = Date.now() + 300000; return null; }
+    return S.stand;
+  }
+}
+
 // Fotos nur holen, wenn sich eins geändert hat
 async function fotosLaden() {
   const stand = (S.extra?.bilder || []).filter(b => b.foto).map(b => b.person + b.foto).join('|');
@@ -181,15 +195,18 @@ function lage(schluessel = S.gewaehlt) {
   const ids = new Set(d.personen.map(p => p.id));
   const antworten = d.antworten.filter(a => a.schluessel === t.schluessel && ids.has(a.person));
   const dabei = antworten.filter(a => a.dabei);
-  const auf = aufteilen(d.sachen, dabei.length);
+  // Eingefroren: niemand kann sich ein- oder austragen, und die Einkaufsliste vom Einfrieren gilt weiter
+  const frost = S.stand?.frost.find(f => f.schluessel === t.schluessel) || null;
+  const auf = aufteilen(frost ? frost.sachen : d.sachen, dabei.length);
   const zu = zuordnen(auf.posten, dabei);
   const meine = antworten.find(a => a.person === S.ich) || null;
   // Günstig-Regel: nach zweimal Günstigem ist man bei den teureren Sachen dran (solange davon noch etwas frei ist)
   const abgesagt = new Set(d.termine.filter(x => x.abgesagt).map(x => x.schluessel));
-  const gesperrt = id => guenstigGesperrt(id, t.schluessel, d.antworten, d.sachen, abgesagt);
+  const gesperrt = id => guenstigGesperrt(id, t.schluessel, d.antworten, d.sachen, abgesagt, S.stand?.guenstig);
+  const guenstig = key => istGuenstig(key, guenstigStand(t.schluessel, d.sachen, S.stand?.guenstig));
   const teuerFrei = auf.posten.some((p, i) => zu.belegt[i] === null && !istGuenstig(p.key, d.sachen));
   const sperre = !!S.ich && teuerFrei && gesperrt(S.ich);
-  return { t, ph, antworten, dabei, auf, zu, meine, offen: ph === 'anmeldung' || ph === 'liste', gesperrt, sperre };
+  return { t, ph, antworten, dabei, auf, zu, meine, frost: !!frost, offen: !frost && (ph === 'anmeldung' || ph === 'liste'), gesperrt, guenstig, sperre };
 }
 
 const personName = id => S.daten.personen.find(p => p.id === id)?.name || '?';
@@ -356,7 +373,8 @@ function terminNav(L, oben, unten) {
   </div>`;
 }
 
-function statusText({ t, ph }) {
+function statusText({ t, ph, frost }) {
+  if (frost && (ph === 'anmeldung' || ph === 'liste')) return 'Die Liste ist eingefroren';
   switch (ph) {
     case 'abgesagt': return 'Fällt diesmal aus';
     case 'anmeldung': {
@@ -374,7 +392,7 @@ function terminKarte(L) {
   const d = ausIso(t.datum);
   return `<section class="karte termin">
     ${terminNav(L, WOCHENTAGE[d.getDay()], `${d.getDate()}. ${MONATE[d.getMonth()]}`)}
-    <div class="status status-${L.ph}">${statusText(L)}</div>
+    <div class="status status-${L.ph}${L.frost && ['anmeldung', 'liste'].includes(L.ph) ? ' status-frost' : ''}">${statusText(L)}</div>
     ${L.ph === 'abgesagt' ? '' : tisch(L)}
     ${t.festgelegt && t.datum !== t.regulaer ? `<p class="hinweis">Verlegt, eigentlich ${kurzDatum(t.regulaer)}</p>` : ''}
     ${t.grund ? `<p class="hinweis warn">${ICON.warn}<span>Achtung, ${esc(t.grund)}. Die Moderation entscheidet noch, ob der Termin verlegt wird.</span></p>` : ''}
@@ -511,7 +529,7 @@ function aufgabeBlock(L) {
       <div class="aufgabe-titel">${ph === 'vorbei' ? 'Du hattest' : 'Du bringst mit'}</div>
       <div class="aufgabe-text">${postenBild(p.teile)}<span>${esc(p.text)}</span></div>
       ${notizen(p.teile)}
-      <div class="aufgabe-fuss"><span>ca. ${euro(p.kosten)}</span>${ph === 'liste' ? '<button class="link" data-a="abgeben">Wieder abgeben</button>' : ''}</div>
+      <div class="aufgabe-fuss"><span>ca. ${euro(p.kosten)}</span>${ph === 'liste' && !L.frost ? '<button class="link" data-a="abgeben">Wieder abgeben</button>' : ''}</div>
     </div>`;
     if (alt && alt !== p.text) {
       html += `<div class="geaendert">${ICON.info}<div>Geändert, weil sich die Zahl der Leute geändert hat. Vorher: ${esc(alt)}.
@@ -519,6 +537,7 @@ function aufgabeBlock(L) {
     }
     return html;
   }
+  if (L.frost && ph !== 'vorbei') return `<div class="aufgabe leer">${ICON.frost}<span>Die Liste ist eingefroren, du hast dir nichts ausgesucht. Frag die Moderation.</span></div>`;
   if (zu.verloren.includes(S.ich)) {
     return `<div class="aufgabe leer warn">${ICON.info}<span>Dein Posten fällt weg, weil sich die Zahl der Leute geändert hat. Such dir bitte unten etwas Neues aus.</span></div>`;
   }
@@ -545,7 +564,7 @@ function vorschauKarte(L) {
 
 function listeKarte(L) {
   const { ph, auf, zu } = L;
-  const interaktiv = ph === 'liste';
+  const interaktiv = ph === 'liste' && !L.frost;
   const vergeben = zu.belegt.filter(x => x !== null).length;
   const gruppen = [];
   auf.posten.forEach((p, i) => {
@@ -579,7 +598,7 @@ function listeKarte(L) {
         <div class="posten-links"><span class="posten-text">${esc(p.text)}</span><span class="posten-preis">ca. ${euro(p.kosten)}${rechts.startsWith('<button') ? ' · ' + anzahl : ''}</span></div>
         <div class="posten-rechts">${rechts}</div></li>`);
     }
-    const guenstigTag = istGuenstig(g.key, S.daten.sachen) ? ' <span class="pille klein-pille">günstig</span>' : '';
+    const guenstigTag = L.guenstig(g.key) ? ' <span class="pille klein-pille">günstig</span>' : '';
     html += `<div class="gruppe">
       <div class="gruppe-kopf">${postenBild(g.teile)}<span class="gruppe-name">${esc(g.name)}${guenstigTag}</span>${g.posten.length > 1 ? `<span class="leise klein">${g.posten.length} Portionen</span>` : ''}</div>
       ${notizen(g.teile)}
@@ -589,7 +608,7 @@ function listeKarte(L) {
   if (auf.posten.length) {
     html += `<div class="summe"><div>Insgesamt: ${auf.bedarf.map(b => esc(b.text)).join(' · ')}</div>
       <div class="leise klein">Zusammen ca. ${euro(auf.gesamt)}, pro Person etwa ${euro(auf.ziel)}</div>
-      ${auf.posten.some(p => istGuenstig(p.key, S.daten.sachen))
+      ${auf.posten.some(p => L.guenstig(p.key))
         ? '<div class="leise klein">Günstig: Wer zweimal hintereinander etwas Günstiges hatte, ist beim nächsten Mal bei den teureren Sachen dran.</div>' : ''}</div>`;
   }
   return html + '</section>';
@@ -863,7 +882,23 @@ function tabTermin() {
       </div>
     </form>
   </section>`;
-  if (L.ph === 'liste') {
+  if (S.stand && (L.ph === 'anmeldung' || L.ph === 'liste' || L.ph === 'heute')) {
+    html += `<section class="karte">
+      <h2>${L.frost ? 'Liste ist eingefroren' : 'Liste einfrieren'}</h2>
+      <p class="leise">${L.frost
+        ? 'Niemand kann sich ein- oder austragen oder etwas anderes aussuchen. Auch Änderungen am Einkauf wirken nicht auf diese Liste.'
+        : 'Danach kann sich niemand mehr ein- oder austragen oder etwas anderes aussuchen. Auch Änderungen am Einkauf wirken dann nicht mehr auf diese Liste.'}</p>
+      ${!L.frost && L.ph === 'anmeldung' ? `<p class="hinweis warn">${ICON.warn}<span>Die Mitbringliste ist noch nicht da. Frierst du jetzt ein, kann sich niemand mehr etwas aussuchen.</span></p>` : ''}
+      <button class="knopf${L.frost ? ' zweit' : ''} abstand-klein" data-a="frost" data-v="${L.frost ? 0 : 1}">${ICON.frost}${L.frost ? 'Wieder freigeben' : 'Einfrieren'}</button>
+    </section>`;
+  }
+  const festIds = S.stand?.guenstig[t.schluessel];
+  if (festIds) {
+    const name = id => S.daten.sachen.find(x => x.id === id)?.name || id;
+    html += `<section class="karte"><h2>Als günstig festgeschrieben</h2>
+      <p class="leise">${festIds.length ? esc(festIds.map(name).join(', ')) : 'Nichts'}. Das wurde am MMM-Tag gespeichert und zählt so für die nächsten Male, auch wenn du die Häkchen später änderst.</p></section>`;
+  }
+  if (L.ph === 'liste' && !L.frost) {
     const ohne = L.dabei.filter(a => L.zu.vonPerson[a.person] === undefined).length;
     const frei = L.zu.belegt.filter(x => x === null).length;
     html += `<section class="karte">
@@ -950,7 +985,7 @@ function tabListe() {
     </div>
     ${feld(s, i, 'notiz', 'Hinweis in der Liste', 'placeholder="z. B. schon geschnitten" maxlength="80"')}
     <label class="haken abstand-klein"><input type="checkbox" data-i="${i}" data-f="guenstig"${s.guenstig ? ' checked' : ''}> Günstige Sache
-      <span class="leise klein">(eigener Posten; wer sie zweimal hintereinander hatte, nimmt beim dritten Mal etwas Teureres)</span></label>
+      <span class="leise klein">(eigener Posten; wer sie zweimal hintereinander hatte, nimmt beim dritten Mal etwas Teureres. Was am MMM-Tag angehakt ist, wird für diesen MMM gespeichert.)</span></label>
     <div class="sache-info leise klein" data-info="${i}">${sacheInfo(s)}</div>
   </section>`).join('');
   const geaendert = listeGeaendert();
@@ -1191,6 +1226,12 @@ const AKTIONEN = {
       : `${wer} ${id === S.ich ? 'bist' : 'ist'} dabei`);
   },
   'blatt-zu'() { blattWeg(); },
+  async frost(el) {
+    const an = el.dataset.v === '1';
+    const t = lage().t;
+    if (an && !confirm(`Liste für ${kurzDatum(t.datum)} einfrieren? Danach kann sich niemand mehr ein- oder austragen.`)) return;
+    await mitLaden(() => api.frostSetzen(S.mod, t.schluessel, an), an ? 'Liste ist eingefroren' : 'Liste ist wieder offen');
+  },
   kalender() {
     const url = URL.createObjectURL(new Blob([kalenderText(S.termine, iso(jetzt()), teilLink())], { type: 'text/calendar' }));
     const a = document.createElement('a');

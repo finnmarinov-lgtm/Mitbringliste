@@ -172,6 +172,8 @@ textarea.feld { resize: vertical; }
   background: var(--akzent-hell); color: var(--akzent-dunkel);
 }
 .status-liste, .status-heute { background: var(--gut-hell); color: var(--gut); }
+.status-frost { background: #dcecf7; color: #1d5478; }
+@media (prefers-color-scheme: dark) { .status-frost { background: #17303f; color: #8fc9ee; } }
 .status-abgesagt { background: var(--schlecht-hell); color: var(--schlecht); }
 .status-vorbei { background: var(--feld); color: var(--leise); }
 .hinweis { text-align: center; color: var(--leise); font-size: .9rem; margin: 10px 0 0; }

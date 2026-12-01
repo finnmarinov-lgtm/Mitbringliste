@@ -113,5 +113,13 @@ pruef(nf(basis(), '2026-10-06T10:00:05') === 'Oct 06 2026 18:00', 'nächste: 18 
 pruef(nf(basis(), '2026-10-06T18:00:05') === 'Oct 28 2026 10:00', 'nächste: eine Woche vor November', nf(basis(), '2026-10-06T18:00:05'));
 pruef(nf({ ...basis(), einstellungen: { erinnerung: false } }, '2026-10-05T23:00') === null, 'ausgeschaltet: nichts');
 
+// ---------- Eingefrorene Liste ----------
+const gf = { ...gw(), frost: [{ schluessel: T, sachen: VORLAGE }] };
+v = planen(gf, new Date('2026-10-06T19:00'));
+pruef(kurz(v) === 'A:vortag B:vortag D:vortag' && v.every(e => e.arten.join() === 'vortag'), 'eingefroren: niemand wird ans Eintragen erinnert', kurz(v));
+pruef(v.find(e => e.person === 'id-A').text.includes('Mett') && v.find(e => e.person === 'id-D').text === 'Vergiss nicht, dass morgen MMM ist.', 'eingefroren: Posten ja, "trag dich ein" nein');
+const anders = { ...gf, sachen: VORLAGE.filter(x => x.id !== 'zwiebeln') };
+pruef(planen(anders, new Date('2026-10-06T10:05')).find(e => e.person === 'id-A').text === v.find(e => e.person === 'id-A').text, 'eingefroren: spätere Änderung am Einkauf ändert den Posten nicht');
+
 console.log(fehler ? `\n${fehler} Fehler` : '\nAlles ok');
 process.exit(fehler ? 1 : 0);

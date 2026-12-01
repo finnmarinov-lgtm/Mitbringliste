@@ -44,7 +44,13 @@ async function schicken(abo, nachricht) {
 }
 
 const jetztZeit = () => (process.env.MB_JETZT ? new Date(process.env.MB_JETZT) : new Date());
-const laden = () => rpc('mb_versand_daten', { p_geheim: GEHEIM });
+async function laden() {
+  const gruppen = await rpc('mb_versand_daten', { p_geheim: GEHEIM });
+  // Eingefrorene Listen (supabase-frost.sql); ohne diesen SQL-Block gibt es keine
+  let frost = [];
+  try { frost = await rpc('mb_versand_frost', { p_geheim: GEHEIM }); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
+  return gruppen.map(g => ({ ...g, frost: frost.filter(f => f.gruppe === g.id) }));
+}
 if (!PROBE && process.env.VAPID_PRIVATE) webpush.setVapidDetails(ADRESSE, VAPID_PUBLIC, process.env.VAPID_PRIVATE);
 
 // Alles verschicken, was gerade fällig ist. Gibt die Listen zurück.
