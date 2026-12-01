@@ -4,6 +4,24 @@
 -- und nichts gelöscht.
 begin;
 
+-- ===== Prüfsumme über alle vorhandenen Einträge =====
+-- Ist sie am Ende anders, bricht der Block ab und alles wird rückgängig gemacht.
+-- Währenddessen kann niemand etwas eintragen (dauert weniger als eine Sekunde).
+set local lock_timeout = '5s';
+lock table mb_gruppe, mb_person, mb_termin, mb_antwort, mb_abo, mb_gesendet, mb_strafe, mb_dreh, mb_bild in share row exclusive mode;
+do $$ begin
+  perform set_config('mb.vorher', md5(concat_ws('#',
+    (select string_agg(x::text, '|' order by x::text) from public.mb_gruppe x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_person x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_termin x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_antwort x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_abo x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_gesendet x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_strafe x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_dreh x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_bild x))), true);
+end $$;
+
 -- ===== Sicherungskopie =====
 create schema if not exists mb_sicherung;
 revoke all on schema mb_sicherung from public, anon, authenticated;
@@ -62,8 +80,7 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists mb_antwort_frost on mb_antwort;
-create trigger mb_antwort_frost before insert or update or delete on mb_antwort
+create or replace trigger mb_antwort_frost before insert or update or delete on mb_antwort
   for each row execute function mb_frost_pruefen();
 
 -- ===== Funktionen =====
@@ -120,6 +137,22 @@ revoke execute on function mb_frost_pruefen() from public, anon, authenticated;
 grant execute on function mb_stand(text, text) to anon, authenticated;
 grant execute on function mb_frost_setzen(text, text, date, boolean) to anon, authenticated;
 grant execute on function mb_versand_frost(text) to anon, authenticated;
+
+-- ===== Nichts verändert? Sonst abbrechen und alles rückgängig machen =====
+do $$ begin
+  if current_setting('mb.vorher') is distinct from md5(concat_ws('#',
+    (select string_agg(x::text, '|' order by x::text) from public.mb_gruppe x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_person x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_termin x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_antwort x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_abo x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_gesendet x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_strafe x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_dreh x),
+    (select string_agg(x::text, '|' order by x::text) from public.mb_bild x))) then
+    raise exception 'ABBRUCH: vorhandene Daten hätten sich geändert';
+  end if;
+end $$;
 
 -- Schnittstelle neu einlesen, damit die neuen Funktionen sofort gehen
 notify pgrst, 'reload schema';
