@@ -16,13 +16,14 @@ Web-App für das gemeinsame Frühstück am **ersten Mittwoch im Monat**: Jeder s
 | `js/termine.js` | Erster Mittwoch im Monat, Ferien und Feiertage Sachsen-Anhalt |
 | `js/api.js` | Verbindung zu Supabase, dazu der Demo-Modus |
 | `js/vorlage.js` | Startliste (Brötchen, Mett, Butter, Zwiebeln, Gewürze) |
-| `js/regeln.js` | Günstig-Regel: nach zweimal Günstigem ist man bei den teureren Sachen dran |
+| `js/regeln.js` | Günstig-Regel: nach etwas Günstigem ist man beim nächsten Mal bei den teureren Sachen dran |
 | `js/rad.js` | Bestrafungsrad: Wahrscheinlichkeiten, Zeichnung, Drehwinkel |
 | `js/avatar.js` | Profilbilder aus Teilen (Mettigel, Zwiebel, …), Fotos verkleinern |
 | `js/bilder.js` | Kleine Bilder für die Sachen auf der Liste |
 | `js/kalender.js` | Kalenderdatei mit Erinnerungen, für Geräte ohne Benachrichtigungen |
 | `supabase-rad.sql` | Zweiter SQL-Block für Rad und Profilbilder (legt vorher eine Sicherungskopie an, ändert nichts Vorhandenes) |
 | `supabase-frost.sql` | Dritter SQL-Block: Liste einfrieren, günstige Sachen am MMM-Tag festschreiben |
+| `supabase-zusatz.sql` | Vierter SQL-Block: Zusatz-Sachen wie Besteck |
 | `supabase.sql` | Tabellen und Funktionen, im SQL-Editor ausführen (darf mehrmals laufen) |
 | `js/push.js`, `js/push-schluessel.js` | Gerät für Erinnerungen an- und abmelden, öffentlicher VAPID-Schlüssel |
 | `erinnerung/planen.js` | Wer wann erinnert wird |
@@ -42,7 +43,9 @@ Web-App für das gemeinsame Frühstück am **ersten Mittwoch im Monat**: Jeder s
 
 **Aufteilen:** Jede Sache hat eine Menge pro Person (Brötchen 3, Mett 300 g), eine feste Menge (Butter 2 Blöcke), eine Schrittweite (Mett 50 g) und einen geschätzten Preis. Die App rechnet den Gesamtbedarf aus und sucht eine Aufteilung in genau so viele Posten, wie Leute dabei sind, mit möglichst gleichem Preis. Als „günstig“ markierte Sachen (Häkchen im Reiter Einkauf, nur für die Moderation; in der Startliste Zwiebeln und Gewürze) bekommen immer einen eigenen Posten, sobald mindestens so viele Leute dabei sind, wie es Sachen gibt. Bei kleineren Gruppen kommen sie zu teureren Sachen dazu, aber nie zwei günstige zusammen.
 
-**Günstig-Regel:** Wer bei seinen letzten zwei MMM, bei denen er dabei war, etwas Günstiges hatte (oder nichts), kann beim dritten Mal keinen günstigen Posten nehmen, solange noch etwas Teureres frei ist. Was am MMM-Tag als günstig angehakt ist, wird für diesen MMM gespeichert (Tabelle `mb_guenstig`, beim ersten Öffnen der App ab diesem Tag) und zählt so für die nächsten Male; spätere Änderungen an den Häkchen wirken nicht zurück. „Übrige Posten zufällig verteilen“ gibt diesen Leuten zuerst etwas Teureres.
+**Günstig-Regel:** Wer beim letzten MMM, bei dem er dabei war, etwas Günstiges hatte (oder nichts), kann beim nächsten Mal keinen günstigen Posten nehmen, solange noch etwas Teureres frei ist (seit 02.12.2026, vorher erst nach zweimal). Was am MMM-Tag als günstig angehakt ist, wird für diesen MMM gespeichert (Tabelle `mb_guenstig`, beim ersten Öffnen der App ab diesem Tag) und zählt so für die nächsten Male; spätere Änderungen an den Häkchen wirken nicht zurück. „Übrige Posten zufällig verteilen“ gibt diesen Leuten zuerst etwas Teureres.
+
+**Zusatz-Sachen:** Sachen mit dem Haken „Zusätzliche Sache“ (Reiter Einkauf) gehören zu keinem Posten und ändern die Aufteilung nicht. Jede bringt genau eine Person zusätzlich zu ihrem Posten mit („Bring ich mit“ unter „Zusätzlich“ in der Liste); die Erinnerung am Vortag nennt sie mit.
 
 **Einfrieren:** In der Moderation unter „Termin“. Danach kann sich für diesen MMM niemand mehr ein- oder austragen oder etwas anderes aussuchen (die Datenbank lehnt es ab, auch für die Moderation), und Änderungen am Einkauf wirken nicht mehr auf diese Liste. Mit „Wieder freigeben“ geht alles weiter.
 
@@ -63,7 +66,7 @@ Der Klassencode steht im Klartext in der Datenbank (er ist ja für alle gedacht)
 
 ## Einrichten (einmalig)
 
-1. In Supabase (Projekt `Petri_heil`) den SQL-Editor öffnen, erst den Inhalt von `supabase.sql`, dann den von `supabase-rad.sql` und `supabase-frost.sql` einfügen und ausführen.
+1. In Supabase (Projekt `Petri_heil`) den SQL-Editor öffnen, erst den Inhalt von `supabase.sql`, dann den von `supabase-rad.sql`, `supabase-frost.sql` und `supabase-zusatz.sql` einfügen und ausführen.
 2. Die Adresse öffnen, auf „Neue Liste einrichten“ tippen, Namen der Runde, Klassencode und Admin-Code festlegen.
 3. In der Moderation unter „Leute“ die Namen eintragen, unter „Mehr“ den Link kopieren und in den Klassenchat schicken.
 

@@ -1,5 +1,5 @@
 // Mitbringliste: Oberfläche. Daten über api.js, Aufteilung aus aufteilen.js, Termine aus termine.js.
-import { aufteilen, zuordnen, bedarf, euro, teilText } from './aufteilen.js';
+import { aufteilen, zuordnen, bedarf, euro, teilText, zusatzText } from './aufteilen.js';
 import { termine, phase, freigabeZeit, kurzDatum, WOCHENTAGE, MONATE, ausIso, iso, ferienLaden } from './termine.js';
 import { pushMoeglich, aboHolen, abonnieren } from './push.js';
 import { istGuenstig, guenstigGesperrt, guenstigStand } from './regeln.js';
@@ -39,6 +39,7 @@ const S = {
   tab: 'termin', fehler: '', busy: false,
   entwurf: null, vorschauN: null, modFormFuer: null, installPrompt: null,
   extra: null,                   // Rad und Profilbilder; null = in der Datenbank noch nicht eingerichtet
+  zusatz: null, zusatzPause: 0,  // wer welche Zusatz-Sache mitbringt; null = noch nicht eingerichtet
   stand: null, standPause: 0,    // eingefrorene Listen, festgeschriebene günstige Sachen; null = noch nicht eingerichtet
   fotos: {}, fotoStand: '', extraPause: 0,
   dreht: false, winkel: 0, verdeckt: null, // Rad: dreht gerade, aktueller Winkel, noch nicht gezeigtes Ergebnis
@@ -100,13 +101,14 @@ function toast(text, art = '') {
 // ---------- Daten ----------
 async function neuLaden(erzwingen = false) {
   try {
-    const [d, x, st] = await Promise.all([api.laden(S.code), extraLaden(), standLaden()]);
-    const roh = JSON.stringify([d, x, st]);
+    const [d, x, st, zs] = await Promise.all([api.laden(S.code), extraLaden(), standLaden(), zusatzLaden()]);
+    const roh = JSON.stringify([d, x, st, zs]);
     if (!erzwingen && roh === S.roh) return;
     S.roh = roh;
     S.daten = d;
     S.extra = x;
     S.stand = st;
+    S.zusatz = zs;
     fotosLaden();
     if ((d.rolle === 'admin' || d.rolle === 'mod') && !S.mod) S.mod = S.code;
     if (S.ich && !d.personen.some(p => p.id === S.ich)) { S.ich = null; speicher.weg(K.ich); }
@@ -159,6 +161,17 @@ async function standLaden() {
   }
 }
 
+// Wer welche Zusatz-Sache mitbringt (ohne den SQL-Block dazu kann man sie nur sehen, nicht nehmen)
+async function zusatzLaden() {
+  if (Date.now() < S.zusatzPause) return S.zusatz;
+  try {
+    return await api.zusatz(S.code);
+  } catch (e) {
+    if (e.code === 'kein_sql') { S.zusatzPause = Date.now() + 300000; return null; }
+    return S.zusatz;
+  }
+}
+
 // Fotos nur holen, wenn sich eins geändert hat
 async function fotosLaden() {
   const stand = (S.extra?.bilder || []).filter(b => b.foto).map(b => b.person + b.foto).join('|');
@@ -197,16 +210,22 @@ function lage(schluessel = S.gewaehlt) {
   const dabei = antworten.filter(a => a.dabei);
   // Eingefroren: niemand kann sich ein- oder austragen, und die Einkaufsliste vom Einfrieren gilt weiter
   const frost = S.stand?.frost.find(f => f.schluessel === t.schluessel) || null;
-  const auf = aufteilen(frost ? frost.sachen : d.sachen, dabei.length);
+  const sachen = frost ? frost.sachen : d.sachen;
+  const auf = aufteilen(sachen, dabei.length);
+  // Zusatz-Sachen: gehören zu keinem Posten, jeweils eine Person bringt sie zusätzlich mit
+  const zusatz = sachen.filter(x => x.zusatz).map(x => ({
+    sache: x, text: zusatzText(x, dabei.length),
+    wer: S.zusatz?.find(z => z.schluessel === t.schluessel && z.sache === x.id)?.person || null,
+  }));
   const zu = zuordnen(auf.posten, dabei);
   const meine = antworten.find(a => a.person === S.ich) || null;
-  // Günstig-Regel: nach zweimal Günstigem ist man bei den teureren Sachen dran (solange davon noch etwas frei ist)
+  // Günstig-Regel: nach etwas Günstigem ist man beim nächsten Mal bei den teureren Sachen dran (solange davon noch etwas frei ist)
   const abgesagt = new Set(d.termine.filter(x => x.abgesagt).map(x => x.schluessel));
   const gesperrt = id => guenstigGesperrt(id, t.schluessel, d.antworten, d.sachen, abgesagt, S.stand?.guenstig);
   const guenstig = key => istGuenstig(key, guenstigStand(t.schluessel, d.sachen, S.stand?.guenstig));
   const teuerFrei = auf.posten.some((p, i) => zu.belegt[i] === null && !istGuenstig(p.key, d.sachen));
   const sperre = !!S.ich && teuerFrei && gesperrt(S.ich);
-  return { t, ph, antworten, dabei, auf, zu, meine, frost: !!frost, offen: !frost && (ph === 'anmeldung' || ph === 'liste'), gesperrt, guenstig, sperre };
+  return { t, ph, antworten, dabei, auf, zu, zusatz, meine, frost: !!frost, offen: !frost && (ph === 'anmeldung' || ph === 'liste'), gesperrt, guenstig, sperre };
 }
 
 const personName = id => S.daten.personen.find(p => p.id === id)?.name || '?';
@@ -520,6 +539,7 @@ function notizen(teile) {
 
 function aufgabeBlock(L) {
   const { t, ph, auf, zu } = L;
+  const meineZusatz = L.zusatz.filter(z => z.wer === S.ich);
   const idx = zu.vonPerson[S.ich];
   if (idx !== undefined) {
     const p = auf.posten[idx];
@@ -529,6 +549,7 @@ function aufgabeBlock(L) {
       <div class="aufgabe-titel">${ph === 'vorbei' ? 'Du hattest' : 'Du bringst mit'}</div>
       <div class="aufgabe-text">${postenBild(p.teile)}<span>${esc(p.text)}</span></div>
       ${notizen(p.teile)}
+      ${meineZusatz.length ? `<div class="aufgabe-dazu">Dazu: <b>${esc(meineZusatz.map(z => z.text).join(', '))}</b></div>` : ''}
       <div class="aufgabe-fuss"><span>ca. ${euro(p.kosten)}</span>${ph === 'liste' && !L.frost ? '<button class="link" data-a="abgeben">Wieder abgeben</button>' : ''}</div>
     </div>`;
     if (alt && alt !== p.text) {
@@ -543,7 +564,7 @@ function aufgabeBlock(L) {
   }
   if (ph === 'liste') {
     return `<div class="aufgabe leer">${ICON.runter}<span>Such dir unten in der Liste etwas aus.${L.sperre
-      ? ' Du hattest die letzten zwei Male etwas Günstiges, diesmal bist du bei den teureren Sachen dran.' : ''}</span></div>`;
+      ? ' Du hattest letztes Mal etwas Günstiges, diesmal bist du bei den teureren Sachen dran.' : ''}</span></div>`;
   }
   return '';
 }
@@ -557,6 +578,7 @@ function vorschauKarte(L) {
     <p>Die Liste zum Aussuchen kommt am <b>${WOCHENTAGE[f.getDay()]}, ${tagMonat(f)} um ${uhr(f)}</b>. Bis dahin einfach oben abstimmen.</p>
     ${n ? `<p class="leise">So viel brauchen wir bei ${n} ${n === 1 ? 'Person' : 'Leuten'} (Stand jetzt):</p>
       <ul class="bedarf">${auf.bedarf.map(b => `<li>${sachBild(b.sache.name, b.sache.id)}${esc(b.text)}</li>`).join('')}</ul>
+      ${L.zusatz.length ? `<p class="leise klein">Zusätzlich bringt jemand mit: ${esc(L.zusatz.map(z => z.text).join(', '))}</p>` : ''}
       <p class="leise klein">Zusammen ca. ${euro(auf.gesamt)}, pro Person etwa ${euro(auf.ziel)}</p>`
     : '<p class="leise">Noch hat niemand zugesagt.</p>'}
   </section>`;
@@ -605,13 +627,35 @@ function listeKarte(L) {
       <ul class="posten">${zeilen.join('')}</ul>
     </div>`;
   }
+  if (L.zusatz.length && L.dabei.length) html += zusatzBlock(L, interaktiv);
   if (auf.posten.length) {
     html += `<div class="summe"><div>Insgesamt: ${auf.bedarf.map(b => esc(b.text)).join(' · ')}</div>
       <div class="leise klein">Zusammen ca. ${euro(auf.gesamt)}, pro Person etwa ${euro(auf.ziel)}</div>
       ${auf.posten.some(p => L.guenstig(p.key))
-        ? '<div class="leise klein">Günstig: Wer zweimal hintereinander etwas Günstiges hatte, ist beim nächsten Mal bei den teureren Sachen dran.</div>' : ''}</div>`;
+        ? '<div class="leise klein">Günstig: Wer etwas Günstiges hatte, ist beim nächsten Mal bei den teureren Sachen dran.</div>' : ''}</div>`;
   }
   return html + '</section>';
+}
+
+// Zusatz-Sachen: jede bringt eine Person zusätzlich zu ihrem Posten mit
+function zusatzBlock(L, interaktiv) {
+  const kann = interaktiv && S.zusatz && S.ich && L.meine?.dabei;
+  const zeilen = L.zusatz.map(z => {
+    const meins = z.wer === S.ich;
+    let rechts;
+    if (z.wer) rechts = `<span class="wer${meins ? ' du' : ''}">${esc(personName(z.wer))}${meins ? ' (du)' : ''}</span>${bild(z.wer)}`;
+    else if (kann) rechts = `<button class="knopf klein zweit" data-a="zusatz" data-v="1" data-key="${esc(z.sache.id)}">Bring ich mit</button>`;
+    else rechts = '<span class="frei">frei</span>';
+    return `<li class="${meins ? 'meins' : z.wer ? '' : 'ist-frei'}">
+      <div class="posten-links"><span class="zusatz-name">${sachBild(z.sache.name, z.sache.id)}<span class="posten-text">${esc(z.text)}</span></span>
+        ${z.sache.notiz ? `<span class="posten-notiz">${esc(z.sache.notiz)}</span>` : ''}
+        ${meins && kann ? `<button class="link klein links" data-a="zusatz" data-v="0" data-key="${esc(z.sache.id)}">Wieder abgeben</button>` : ''}</div>
+      <div class="posten-rechts">${rechts}</div></li>`;
+  });
+  return `<div class="gruppe">
+    <div class="gruppe-kopf"><span class="gruppe-name">Zusätzlich</span><span class="leise klein">zu deinem Posten, freiwillig</span></div>
+    <ul class="posten">${zeilen.join('')}</ul>
+  </div>`;
 }
 
 function werKarte(L) {
@@ -924,6 +968,7 @@ const sachenSauber = liste => liste
     };
     for (const f of ZAHLFELDER) n[f] = zahlLesen(s[f]);
     n.guenstig = !!s.guenstig;
+    n.zusatz = !!s.zusatz;
     if (!n.schritt) n.schritt = 1;
     if (!n.preisMenge) n.preisMenge = 1;
     return n;
@@ -939,6 +984,7 @@ function sacheInfo(s) {
   const n = Math.max(1, Number(S.vorschauN) || 1);
   const sauber = sachenSauber([s])[0];
   if (!sauber) return 'Ohne Namen wird die Sache nicht gespeichert.';
+  if (sauber.zusatz) return `Zusätzlich, zählt nicht zur Aufteilung · bei ${n} ${n === 1 ? 'Person' : 'Leuten'}: ${esc(zusatzText(sauber, n))}`;
   const preis = `Preis: ${euro(sauber.preis)} für ${esc(preisFuer(s))}`;
   const b = bedarf([sauber], n)[0];
   if (!b) return preis + ' · wird gerade nicht gebraucht';
@@ -948,6 +994,7 @@ function sacheInfo(s) {
 function vorschauHtml() {
   const n = Math.max(1, Math.min(60, Number(S.vorschauN) || 1));
   const auf = aufteilen(sachenSauber(S.entwurf), n);
+  const zusaetze = sachenSauber(S.entwurf).filter(x => x.zusatz);
   if (!auf.posten.length) return '<p class="leise">Noch nichts eingetragen.</p>';
   const zeilen = [];
   for (const p of auf.posten) {
@@ -955,11 +1002,12 @@ function vorschauHtml() {
     if (z) z.anzahl++; else zeilen.push({ text: p.text, kosten: p.kosten, anzahl: 1, guenstig: istGuenstig(p.key, sachenSauber(S.entwurf)) });
   }
   return `<ul class="vorschau-liste">${zeilen.map(z => `<li><span>${z.anzahl > 1 ? `<b>${z.anzahl} ×</b> ` : ''}${esc(z.text)}${z.guenstig ? ' <span class="pille klein-pille">günstig</span>' : ''}</span><span class="leise">je ca. ${euro(z.kosten)}</span></li>`).join('')}</ul>
-    <p class="leise klein">${auf.posten.length} Posten, zusammen ca. ${euro(auf.gesamt)}, pro Person etwa ${euro(auf.ziel)}</p>`;
+    <p class="leise klein">${auf.posten.length} Posten, zusammen ca. ${euro(auf.gesamt)}, pro Person etwa ${euro(auf.ziel)}</p>
+    ${zusaetze.length ? `<p class="leise klein">Zusätzlich: ${esc(zusaetze.map(x => zusatzText(x, n)).join(', '))}</p>` : ''}`;
 }
 
 // Feldweise vergleichen (die Datenbank ändert die Reihenfolge der Schlüssel)
-const listeVergleich = l => JSON.stringify(sachenSauber(l).map(s => [s.id, s.name, s.einheit, s.notiz, s.guenstig, ...ZAHLFELDER.map(f => s[f])]));
+const listeVergleich = l => JSON.stringify(sachenSauber(l).map(s => [s.id, s.name, s.einheit, s.notiz, s.guenstig, s.zusatz, ...ZAHLFELDER.map(f => s[f])]));
 function listeGeaendert() {
   return listeVergleich(S.entwurf) !== listeVergleich(S.daten.sachen);
 }
@@ -985,7 +1033,9 @@ function tabListe() {
     </div>
     ${feld(s, i, 'notiz', 'Hinweis in der Liste', 'placeholder="z. B. schon geschnitten" maxlength="80"')}
     <label class="haken abstand-klein"><input type="checkbox" data-i="${i}" data-f="guenstig"${s.guenstig ? ' checked' : ''}> Günstige Sache
-      <span class="leise klein">(eigener Posten; wer sie zweimal hintereinander hatte, nimmt beim dritten Mal etwas Teureres. Was am MMM-Tag angehakt ist, wird für diesen MMM gespeichert.)</span></label>
+      <span class="leise klein">(eigener Posten; wer sie hatte, nimmt beim nächsten Mal etwas Teureres. Was am MMM-Tag angehakt ist, wird für diesen MMM gespeichert.)</span></label>
+    <label class="haken abstand-klein"><input type="checkbox" data-i="${i}" data-f="zusatz"${s.zusatz ? ' checked' : ''}> Zusätzliche Sache
+      <span class="leise klein">(gehört zu keinem Posten; eine Person bringt sie zusätzlich zu ihrem Posten mit, z. B. Besteck)</span></label>
     <div class="sache-info leise klein" data-info="${i}">${sacheInfo(s)}</div>
   </section>`).join('');
   const geaendert = listeGeaendert();
@@ -1226,6 +1276,12 @@ const AKTIONEN = {
       : `${wer} ${id === S.ich ? 'bist' : 'ist'} dabei`);
   },
   'blatt-zu'() { blattWeg(); },
+  async zusatz(el) {
+    if (!S.ich) { toast('Tipp zuerst oben auf deinen Namen.'); oben(); return; }
+    const an = el.dataset.v === '1';
+    const t = lage().t;
+    await mitLaden(() => api.zusatzSetzen(S.code, t.schluessel, S.ich, el.dataset.key, an), an ? 'Eingetragen, danke!' : 'Wieder frei');
+  },
   async frost(el) {
     const an = el.dataset.v === '1';
     const t = lage().t;
@@ -1347,7 +1403,7 @@ const AKTIONEN = {
     if (!S.ich) { toast('Tipp zuerst oben auf deinen Namen.'); oben(); return; }
     const L0 = lage();
     if (L0.sperre && istGuenstig(el.dataset.key, S.daten.sachen)) {
-      toast('Du hattest die letzten zwei Male etwas Günstiges. Diesmal bitte etwas Teureres.');
+      toast('Du hattest letztes Mal etwas Günstiges. Diesmal bitte etwas Teureres.');
       return;
     }
     const t = L0.t;

@@ -1,6 +1,6 @@
 // Service Worker: macht die Mitbringliste installierbar und zeigt sie auch ohne Netz an.
 // Online wird immer die neueste Fassung geholt, der Speicher ist nur der Notfall.
-const CACHE = 'mitbringliste-v6';
+const CACHE = 'mitbringliste-v7';
 const DATEIEN = ['./', './index.html', './style.css', './manifest.webmanifest', './icon.svg', './icon-192.png',
   './js/app.js', './js/api.js', './js/aufteilen.js', './js/termine.js', './js/vorlage.js', './js/push.js', './js/push-schluessel.js', './js/regeln.js',
   './js/rad.js', './js/avatar.js', './js/bilder.js', './js/kalender.js'];

@@ -45,6 +45,12 @@ export function teilText(sache, menge) {
   return mengeText(sache.einheit, menge) + ' ' + sache.name;
 }
 
+// Was von einer Zusatz-Sache gebraucht wird, z. B. "Besteck" oder "15 Becher"
+export function zusatzText(sache, n) {
+  const b = bedarf([sache], Math.max(1, n))[0];
+  return b ? b.text : sache.name;
+}
+
 // Gesamtbedarf je Sache, aufgerundet auf ganze Schritte
 export function bedarf(sachen, n) {
   const liste = [];
@@ -137,7 +143,9 @@ function suchen(items, start, n, t, mins) {
 }
 
 // Ergebnis: { posten: [{ key, teile, text, kosten }], bedarf, gesamt, ziel }
-export function aufteilen(sachen, n) {
+export function aufteilen(alle, n) {
+  // Zusatz-Sachen (z. B. Besteck) gehören zu keinem Posten, die bringt jemand zusätzlich mit
+  const sachen = (alle || []).filter(s => !s?.zusatz);
   const bed = bedarf(sachen, n);
   const gesamt = bed.reduce((a, b) => a + b.kosten, 0);
   if (n < 1 || !bed.length) return { posten: [], bedarf: bed, gesamt, ziel: 0 };

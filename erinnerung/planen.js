@@ -8,7 +8,7 @@
 // Sind für eine Person mehrere Arten gleichzeitig fällig, geht nur eine Nachricht raus
 // (die erste in der Reihenfolge oben sagt schon alles) und alle Arten gelten als erledigt.
 import { termine, phase, erinnerungZeit, freigabeZeit, iso, ausIso, WOCHENTAGE } from '../js/termine.js';
-import { aufteilen, zuordnen } from '../js/aufteilen.js';
+import { aufteilen, zuordnen, zusatzText } from '../js/aufteilen.js';
 import { EINSTELLUNGEN } from '../js/vorlage.js';
 
 export const ADRESSE = 'https://finnmarinov-lgtm.github.io/Mitbringliste/';
@@ -63,7 +63,11 @@ function planenTermin(g, t, naechster, einst, jetzt) {
   const dabei = antworten.filter(a => a.dabei);
   // Eingefrorene Liste: Aufteilung von damals, und niemand wird mehr ans Eintragen erinnert
   const frost = (g.frost || []).find(f => f.schluessel === t.schluessel);
-  const auf = aufteilen(frost ? frost.sachen : g.sachen, dabei.length);
+  const sachen = frost ? frost.sachen : g.sachen;
+  const auf = aufteilen(sachen, dabei.length);
+  // Zusatz-Sachen, die jemand mitbringt (z. B. "Besteck")
+  const zusatzVon = person => (g.zusatz || []).filter(z => z.schluessel === t.schluessel && z.person === person)
+    .map(z => sachen.find(x => x.id === z.sache && x.zusatz)).filter(Boolean).map(x => zusatzText(x, dabei.length));
   const zu = zuordnen(auf.posten, dabei);
   const frei = [...new Set(auf.posten.filter((_, i) => zu.belegt[i] === null).map(p => p.text))];
   const nochFrei = frei.length ? ` Noch frei: ${frei.slice(0, 3).join(', ')}.` : '';
@@ -89,7 +93,7 @@ function planenTermin(g, t, naechster, einst, jetzt) {
     // Vortag: an alle, die nicht abgesagt haben
     if (vortagFaellig && a?.dabei !== false && offen(person, 'vortag')) {
       let titel = 'Morgen ist MMM!', text;
-      if (posten) text = `Vergiss nicht, du bringst mit: ${posten.text}.`;
+      if (posten) text = `Vergiss nicht, du bringst mit: ${[posten.text, ...zusatzVon(person)].join(' und ')}.`;
       else if (frost) { titel = 'MMM'; text = 'Vergiss nicht, dass morgen MMM ist.'; }
       else if (!a) text = 'Vergiss nicht, dich in die Liste einzutragen.';
       else if (ph === 'liste') text = 'Vergiss nicht, dich in die Liste einzutragen.' + nochFrei;

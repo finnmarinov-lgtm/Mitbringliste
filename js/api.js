@@ -60,6 +60,11 @@ function supabaseApi(gruppe) {
     stand: code => rpc('mb_stand', { p_gruppe: gruppe, p_code: code }),
     frostSetzen: (code, schluessel, an) =>
       rpc('mb_frost_setzen', { p_gruppe: gruppe, p_admin: code, p_schluessel: schluessel, p_an: an }),
+    // Zusatz-Sachen (supabase-zusatz.sql)
+    zusatz: code => rpc('mb_zusatz', { p_gruppe: gruppe, p_code: code }),
+    zusatzSetzen: (code, schluessel, person, sache, an) => rpc('mb_zusatz_setzen', {
+      p_gruppe: gruppe, p_code: code, p_schluessel: schluessel, p_person: person, p_sache: sache, p_an: an,
+    }),
     radDrehen: (code, id) => rpc('mb_rad_drehen', { p_gruppe: gruppe, p_code: code, p_dreh: id }),
     radAdmin: (code, aktion, daten = {}) =>
       rpc('mb_rad_admin', { p_gruppe: gruppe, p_admin: code, p_aktion: aktion, p_daten: daten }),
@@ -91,6 +96,7 @@ function demoApi(gruppe) {
     schreiben(db);
   }
   if (!db.frost) { Object.assign(db, { frost: [], guenstig: {} }); schreiben(db); }
+  if (!db.zusatz) { db.zusatz = []; schreiben(db); }
   const warte = () => new Promise(r => setTimeout(r, 120));
   const frostPruefen = schluessel => { if (db.frost.some(f => f.schluessel === schluessel)) throw new ApiFehler('eingefroren'); };
   // wie mb_rolle: 'admin', 'mod' (Personen-ID:PIN) oder 'klasse'
@@ -197,6 +203,22 @@ function demoApi(gruppe) {
       schreiben(db);
       return { frost: db.frost, guenstig: db.guenstig };
     },
+    async zusatz(code) {
+      await warte(); rolle(code);
+      return db.zusatz;
+    },
+    async zusatzSetzen(code, schluessel, pid, sache, an) {
+      await warte(); rolle(code); person(pid); frostPruefen(schluessel);
+      const da = db.zusatz.find(z => z.schluessel === schluessel && z.sache === sache);
+      if (!an) {
+        if (da?.person === pid) db.zusatz = db.zusatz.filter(z => z !== da);
+      } else {
+        if (!db.sachen.some(x => x.id === sache && x.zusatz)) throw new ApiFehler('ungueltig');
+        if (da && da.person !== pid) throw new ApiFehler('schon_vergeben');
+        if (!da) db.zusatz.push({ schluessel, sache, person: pid });
+      }
+      schreiben(db);
+    },
     async frostSetzen(code, schluessel, an) {
       await warte();
       if (rolle(code) === 'klasse') throw new ApiFehler('falscher_code');
@@ -285,6 +307,7 @@ export const FEHLERTEXT = {
   gibt_es_schon: 'Diese Liste ist schon eingerichtet.',
   ungueltig: 'Da stimmt etwas mit der Eingabe nicht.',
   nur_admin: 'Das darf nur der Admin.',
+  schon_vergeben: 'Das hat sich gerade schon jemand anderes genommen.',
   eingefroren: 'Die Liste ist eingefroren. Nur die Moderation kann sie wieder freigeben.',
   zu_viele: 'Es sind schon sehr viele Strafen eingetragen.',
   rad_leer: 'Auf dem Rad steht noch keine Strafe.',

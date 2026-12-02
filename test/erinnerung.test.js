@@ -113,6 +113,12 @@ pruef(nf(basis(), '2026-10-06T10:00:05') === 'Oct 06 2026 18:00', 'nächste: 18 
 pruef(nf(basis(), '2026-10-06T18:00:05') === 'Oct 28 2026 10:00', 'nächste: eine Woche vor November', nf(basis(), '2026-10-06T18:00:05'));
 pruef(nf({ ...basis(), einstellungen: { erinnerung: false } }, '2026-10-05T23:00') === null, 'ausgeschaltet: nichts');
 
+// ---------- Zusatz-Sachen ----------
+const gz = { ...gw(), sachen: [...VORLAGE, { id: 'besteck', name: 'Besteck', einheit: 'Stück', proPerson: 0, fest: 1, schritt: 1, preis: 0, preisMenge: 1, notiz: '', zusatz: true }],
+  zusatz: [{ schluessel: T, sache: 'besteck', person: 'id-A' }] };
+v = planen(gz, new Date('2026-10-06T10:05'));
+pruef(v.find(e => e.person === 'id-A').text === 'Vergiss nicht, du bringst mit: 600 g Mett + 1 Sack Zwiebeln und Besteck.', 'Vortag: Zusatz-Sache wird mitgenannt', v.find(e => e.person === 'id-A').text);
+
 // ---------- Eingefrorene Liste ----------
 const gf = { ...gw(), frost: [{ schluessel: T, sachen: VORLAGE }] };
 v = planen(gf, new Date('2026-10-06T19:00'));

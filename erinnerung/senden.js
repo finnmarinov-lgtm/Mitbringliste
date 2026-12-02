@@ -49,7 +49,10 @@ async function laden() {
   // Eingefrorene Listen (supabase-frost.sql); ohne diesen SQL-Block gibt es keine
   let frost = [];
   try { frost = await rpc('mb_versand_frost', { p_geheim: GEHEIM }); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
-  return gruppen.map(g => ({ ...g, frost: frost.filter(f => f.gruppe === g.id) }));
+  // Zusatz-Sachen (supabase-zusatz.sql); ohne diesen SQL-Block gibt es keine
+  let zusatz = [];
+  try { zusatz = await rpc('mb_versand_zusatz', { p_geheim: GEHEIM }); } catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
+  return gruppen.map(g => ({ ...g, frost: frost.filter(f => f.gruppe === g.id), zusatz: zusatz.filter(z => z.gruppe === g.id) }));
 }
 if (!PROBE && process.env.VAPID_PRIVATE) webpush.setVapidDetails(ADRESSE, VAPID_PUBLIC, process.env.VAPID_PRIVATE);
 

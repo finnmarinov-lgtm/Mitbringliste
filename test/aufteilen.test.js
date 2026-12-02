@@ -54,5 +54,12 @@ pruef(zd.verloren.length === 1 && zd.verloren[0] === leute[mettPosten], 'der Let
 const ohne = aufteilen(VORLAGE.map(s => ({ ...s, preis: 0 })), 10);
 pruef(ohne.posten.length === 10, 'ohne Preise trotzdem 10 Posten: ' + ohne.posten.length);
 
+// Zusatz-Sachen gehören zu keinem Posten
+const besteck = { id: 'besteck', name: 'Besteck', einheit: 'Stück', proPerson: 0, fest: 1, schritt: 1, preis: 5, preisMenge: 1, notiz: '', zusatz: true };
+for (const n of [1, 5, 12]) {
+  const mit = aufteilen([...VORLAGE, besteck], n), ohneB = aufteilen(VORLAGE, n);
+  pruef(JSON.stringify(mit) === JSON.stringify(ohneB), 'Zusatz-Sache ändert die Aufteilung nicht bei ' + n);
+}
+
 console.log(fehler ? `\n${fehler} Fehler` : '\nAlles ok');
 process.exit(fehler ? 1 : 0);

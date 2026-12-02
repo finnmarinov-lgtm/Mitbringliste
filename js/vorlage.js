@@ -1,7 +1,8 @@
 // Startliste beim Einrichten (Preise von Finn, Gewürze geschätzt; in der App änderbar).
 // proPerson: Menge pro Person · fest: Menge unabhängig von der Personenzahl
 // schritt: in welchen Schritten man die Sache aufteilen kann · preis: € pro preisMenge
-// guenstig: wer das zweimal hintereinander hatte, nimmt beim dritten Mal etwas Teureres
+// guenstig: wer das hatte, nimmt beim nächsten Mal etwas Teureres
+// zusatz: gehört zu keinem Posten, jemand bringt es zusätzlich zu seinem Posten mit (z. B. Besteck)
 export const VORLAGE = [
   { id: 'broetchen', name: 'Brötchen', einheit: 'Stück', proPerson: 3, fest: 0, schritt: 5, preis: 2, preisMenge: 10, notiz: '' },
   { id: 'mett', name: 'Mett', einheit: 'g', proPerson: 300, fest: 0, schritt: 50, preis: 1, preisMenge: 100, notiz: '' },
